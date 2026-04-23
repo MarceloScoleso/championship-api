@@ -1,0 +1,179 @@
+// src/services/authService.ts
+// Toda a lógica de autenticação — separada de controllers e middlewares.
+
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import crypto from "crypto";
+import prisma from "../lib/prisma.js";
+import { BadRequestError, NotFoundError } from "../lib/errors.js";
+import { enviarEmailRedefinicaoSenha } from "./emailService.js";
+ 
+// ══════════════════════════════════════════════════════════════
+// CONFIGURAÇÃO
+// ══════════════════════════════════════════════════════════════
+ 
+const JWT_SECRET     = process.env.JWT_SECRET;
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN ?? "7d";
+const BCRYPT_ROUNDS  = 12; // custo recomendado para produção (≈300ms em hardware moderno)
+ 
+function getSecret(): string {
+  if (!JWT_SECRET) throw new Error("JWT_SECRET não configurado nas variáveis de ambiente");
+  return JWT_SECRET;
+}
+ 
+// ══════════════════════════════════════════════════════════════
+// TIPOS
+// ══════════════════════════════════════════════════════════════
+ 
+export interface TokenPayload {
+  userId: string;
+  email:  string;
+}
+ 
+export interface AuthResult {
+  token: string;
+  user: {
+    id:         string;
+    email:      string;
+    fotoPerfil: string | null;
+    criadoEm:   Date;
+  };
+}
+ 
+// ══════════════════════════════════════════════════════════════
+// REGISTRO
+// ══════════════════════════════════════════════════════════════
+ 
+export async function registrar(email: string, senha: string): Promise<AuthResult> {
+  // Normaliza email — evita duplicatas por case
+  const emailNorm = email.toLowerCase().trim();
+ 
+  const existente = await prisma.user.findUnique({ where: { email: emailNorm } });
+  if (existente) {
+    // Mensagem genérica — não confirma se o email existe (evita user enumeration)
+    throw new BadRequestError("Não foi possível criar a conta com esses dados", "REGISTER_FAILED");
+  }
+ 
+  const passwordHash = await bcrypt.hash(senha, BCRYPT_ROUNDS);
+ 
+  const user = await prisma.user.create({
+    data: { email: emailNorm, passwordHash },
+    select: { id: true, email: true, fotoPerfil: true, criadoEm: true },
+  });
+ 
+  const token = assinarToken({ userId: user.id, email: user.email });
+  return { token, user };
+}
+ 
+// ══════════════════════════════════════════════════════════════
+// LOGIN
+// ══════════════════════════════════════════════════════════════
+ 
+export async function login(email: string, senha: string): Promise<AuthResult> {
+  const emailNorm = email.toLowerCase().trim();
+ 
+  const user = await prisma.user.findUnique({ where: { email: emailNorm } });
+ 
+  // Timing-safe: sempre roda bcrypt mesmo se user não existir
+  // Evita timing attack que revela se o email está cadastrado
+  const senhaCorreta = user
+    ? await bcrypt.compare(senha, user.passwordHash)
+    : await bcrypt.compare(senha, "$2b$12$invalido.hash.para.timing.seguro.xxxxxxxxxxxxxxxxx");
+ 
+  if (!user || !senhaCorreta) {
+    throw new BadRequestError("Email ou senha incorretos", "INVALID_CREDENTIALS");
+  }
+ 
+  const token = assinarToken({ userId: user.id, email: user.email });
+  return { token, user: { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil, criadoEm: user.criadoEm } };
+}
+ 
+// ══════════════════════════════════════════════════════════════
+// VERIFICAÇÃO DE TOKEN
+// ══════════════════════════════════════════════════════════════
+ 
+export function verificarToken(token: string): TokenPayload {
+  try {
+    return jwt.verify(token, getSecret()) as TokenPayload;
+  } catch {
+    throw new BadRequestError("Token inválido ou expirado", "INVALID_TOKEN");
+  }
+}
+ 
+// ══════════════════════════════════════════════════════════════
+// ESQUECI MINHA SENHA
+// ══════════════════════════════════════════════════════════════
+
+export async function esquecerSenha(email: string): Promise<void> {
+  const emailNorm = email.toLowerCase().trim();
+  const user = await prisma.user.findUnique({ where: { email: emailNorm } });
+
+  // Responde sempre com sucesso — evita user enumeration
+  if (!user) return;
+
+  // Invalida tokens anteriores do usuário
+  await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+
+  const token     = crypto.randomBytes(32).toString("hex");
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hora
+
+  await prisma.passwordResetToken.create({
+    data: { userId: user.id, token, expiresAt },
+  });
+
+  await enviarEmailRedefinicaoSenha(emailNorm, token);
+}
+
+// ══════════════════════════════════════════════════════════════
+// REDEFINIR SENHA (via token de email)
+// ══════════════════════════════════════════════════════════════
+
+export async function redefinirSenha(token: string, novaSenha: string): Promise<void> {
+  const registro = await prisma.passwordResetToken.findUnique({ where: { token } });
+
+  if (!registro || registro.usedAt || registro.expiresAt < new Date()) {
+    throw new BadRequestError("Token inválido ou expirado", "INVALID_RESET_TOKEN");
+  }
+
+  const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: registro.userId },
+      data:  { passwordHash },
+    }),
+    prisma.passwordResetToken.update({
+      where: { id: registro.id },
+      data:  { usedAt: new Date() },
+    }),
+  ]);
+}
+
+// ══════════════════════════════════════════════════════════════
+// ALTERAR SENHA (usuário autenticado)
+// ══════════════════════════════════════════════════════════════
+
+export async function alterarSenha(
+  userId: string,
+  senhaAtual: string,
+  novaSenha: string
+): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw new NotFoundError("Usuário");
+
+  const senhaCorreta = await bcrypt.compare(senhaAtual, user.passwordHash);
+  if (!senhaCorreta) {
+    throw new BadRequestError("Senha atual incorreta", "WRONG_PASSWORD");
+  }
+
+  const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
+  await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+}
+
+// ══════════════════════════════════════════════════════════════
+// HELPERS PRIVADOS
+// ══════════════════════════════════════════════════════════════
+
+function assinarToken(payload: TokenPayload): string {
+  return jwt.sign(payload, getSecret(), { expiresIn: JWT_EXPIRES_IN } as jwt.SignOptions);
+}

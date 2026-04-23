@@ -1,0 +1,235 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                   String               @id @default(uuid())
+  email                String               @unique
+  passwordHash         String
+  fotoPerfil           String?
+  criadoEm             DateTime             @default(now())
+  campeonatos          CampeonatoUser[]
+  criados              Campeonato[]
+  times                Time[]
+  passwordResetTokens  PasswordResetToken[]
+
+  @@map("users")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  token     String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  criadoEm  DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_reset_tokens")
+}
+
+model Campeonato {
+  id                    String                  @id @default(uuid())
+  nome                  String
+  tipo                  TipoCampeonato
+  criadoEm              DateTime                @default(now())
+  atualizadoEm          DateTime                @updatedAt
+  campeaoId             String?
+  userId                String
+  classificadosPorGrupo Int                     @default(2)
+  formatoMataMata       FormatoMataMata         @default(JOGO_UNICO)
+  status                StatusCampeonato        @default(RASCUNHO)
+  sorteioSeed           String                  @default(uuid())
+  criteriosDesempate    Json?
+  temporada             String?
+  times                 CampeonatoTime[]
+  campeao               Time?                   @relation("Campeao", fields: [campeaoId], references: [id])
+  criador               User                    @relation(fields: [userId], references: [id])
+  users                 CampeonatoUser[]
+  snapshots             ClassificacaoSnapshot[]
+  grupos                Grupo[]
+  partidas              Partida[]
+
+  @@map("campeonatos")
+}
+
+model CampeonatoUser {
+  userId       String
+  campeonatoId String
+  role         RoleCampeonato @default(VIEWER)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campeonato   Campeonato     @relation(fields: [campeonatoId], references: [id], onDelete: Cascade)
+
+  @@id([userId, campeonatoId])
+  @@map("campeonato_users")
+}
+
+model Time {
+  id           String           @id @default(uuid())
+  userId       String
+  nome         String
+  foto         String?
+  criadoEm     DateTime         @default(now())
+  atualizadoEm DateTime         @updatedAt
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campeonatos  CampeonatoTime[]
+  campeao      Campeonato[]     @relation("Campeao")
+
+  @@index([userId])
+  @@map("times")
+}
+
+model CampeonatoTime {
+  campeonatoId     String
+  timeId           String
+  inscritoEm       DateTime   @default(now())
+  cartoesAmarelos  Int        @default(0)
+  cartoesVermelhos Int        @default(0)
+  chutesNoGol      Int        @default(0)
+  derrotas         Int        @default(0)
+  empates          Int        @default(0)
+  escanteios       Int        @default(0)
+  faltas           Int        @default(0)
+  golsContra       Int        @default(0)
+  golsPro          Int        @default(0)
+  grupoId          String?
+  jogos            Int        @default(0)
+  pontos           Int        @default(0)
+  posseBola        Float      @default(0)
+  saldoGols        Int        @default(0)
+  vitorias         Int        @default(0)
+  defesasGoleiro   Int        @default(0)
+  impedimentos     Int        @default(0)
+  passesCompletos  Int        @default(0)
+  campeonato       Campeonato @relation(fields: [campeonatoId], references: [id], onDelete: Cascade)
+  grupo            Grupo?     @relation(fields: [grupoId], references: [id])
+  time             Time       @relation(fields: [timeId], references: [id], onDelete: Cascade)
+
+  @@id([campeonatoId, timeId])
+  @@map("campeonato_times")
+}
+
+model Grupo {
+  id           String           @id @default(uuid())
+  campeonatoId String
+  nome         String
+  times        CampeonatoTime[]
+  campeonato   Campeonato       @relation(fields: [campeonatoId], references: [id], onDelete: Cascade)
+  partidas     Partida[]
+
+  @@map("grupos")
+}
+
+model Partida {
+  id                String              @id @default(uuid())
+  campeonatoId      String
+  status            StatusPartida       @default(PENDENTE)
+  timeCasaId        String
+  timeForaId        String
+  golsCasa          Int?
+  golsFora          Int?
+  rodada            Int?
+  faseMataMata      FaseMataMata?
+  jogo              Int?
+  idaId             String?
+  grupoId           String?
+  estatisticaCasaId String?             @unique
+  estatisticaForaId String?             @unique
+  dataPrevista      DateTime?
+  dataRealizacao    DateTime?
+  criadoEm          DateTime            @default(now())
+  atualizadoEm      DateTime            @updatedAt
+  logs              LogPartida[]
+  campeonato        Campeonato          @relation(fields: [campeonatoId], references: [id], onDelete: Cascade)
+  estatisticaCasa   EstatisticaPartida? @relation("EstatCasa", fields: [estatisticaCasaId], references: [id])
+  estatisticaFora   EstatisticaPartida? @relation("EstatFora", fields: [estatisticaForaId], references: [id])
+  grupo             Grupo?              @relation(fields: [grupoId], references: [id])
+
+  @@map("partidas")
+}
+
+model EstatisticaPartida {
+  id               String   @id @default(uuid())
+  timeId           String
+  chutesTotais     Int?
+  chutesNoGol      Int?
+  posseBola        Float?
+  faltas           Int?
+  escanteios       Int?
+  cartoesAmarelos  Int?
+  cartoesVermelhos Int?
+  defesasGoleiro   Int?
+  passesCompletos  Int?
+  impedimentos     Int?
+  partidaCasa      Partida? @relation("EstatCasa")
+  partidaFora      Partida? @relation("EstatFora")
+
+  @@map("estatisticas_partida")
+}
+
+model LogPartida {
+  id         String   @id @default(uuid())
+  partidaId  String
+  tipo       String
+  antes      Json
+  depois     Json
+  alteradoEm DateTime @default(now())
+  partida    Partida  @relation(fields: [partidaId], references: [id], onDelete: Cascade)
+
+  @@index([partidaId])
+  @@map("logs_partida")
+}
+
+model ClassificacaoSnapshot {
+  id           String     @id @default(uuid())
+  campeonatoId String
+  grupoId      String?     
+  dados        Json
+  atualizadoEm DateTime   @updatedAt
+  campeonato   Campeonato @relation(fields: [campeonatoId], references: [id], onDelete: Cascade)
+
+  @@unique([campeonatoId, grupoId])
+  @@map("classificacao_snapshots")
+}
+
+enum TipoCampeonato {
+  PONTOS_CORRIDOS
+  MATA_MATA
+  MISTO
+}
+
+enum StatusCampeonato {
+  RASCUNHO
+  EM_ANDAMENTO
+  FINALIZADO
+}
+
+enum FormatoMataMata {
+  JOGO_UNICO
+  IDA_E_VOLTA
+}
+
+enum StatusPartida {
+  PENDENTE
+  CONCLUIDA
+  CANCELADA
+}
+
+enum FaseMataMata {
+  OITAVAS
+  QUARTAS
+  SEMI
+  TERCEIRO_LUGAR
+  FINAL
+}
+
+enum RoleCampeonato {
+  OWNER
+  ADMIN
+  VIEWER
+}

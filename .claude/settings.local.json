@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx prisma *)",
+      "Bash(npx tsc *)",
+      "Bash(cat)",
+      "Read(//tmp/**)",
+      "Bash(iconv -f utf-16 -t utf-8)",
+      "Bash(npm install *)",
+      "Bash(tasklist //FI \"IMAGENAME eq node.exe\")",
+      "Bash(node *)",
+      "Bash(tasklist)"
+    ]
+  }
+}
