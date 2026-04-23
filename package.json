@@ -2,7 +2,7 @@
   "name": "championship-api",
   "version": "1.0.0",
   "type": "module",
-  "main": "src/server.ts",
+  "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
@@ -28,7 +28,11 @@
     "nodemailer": "^8.0.5",
     "pg": "^8.13.3",
     "prisma": "^5.22.0",
-    "zod": "^3.23.8"
+    "zod": "^3.23.8",
+    "@types/express": "^5.0.6",
+  "@types/jsonwebtoken": "^9.0.10",
+  "@types/bcryptjs": "^2.4.6",
+  "@types/nodemailer": "^8.0.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
