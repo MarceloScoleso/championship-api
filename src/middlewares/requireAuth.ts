@@ -7,10 +7,19 @@
 import type { Request, Response, NextFunction } from "express";
 import { verificarToken } from "../services/authService.js";
 import { logger } from "../lib/logger.js";
- 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+import prisma from "../lib/prisma.js";
+
+function rejeitar(res: Response): void {
+  res.status(401).json({
+    sucesso: false,
+    codigo:  "UNAUTHORIZED",
+    erro:    "Token inválido ou expirado",
+  });
+}
+
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization;
- 
+
   if (!header || !header.startsWith("Bearer ")) {
     res.status(401).json({
       sucesso: false,
@@ -19,21 +28,29 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     });
     return;
   }
- 
+
   const token = header.slice(7); // remove "Bearer "
- 
+
   try {
     const payload = verificarToken(token);
-    req.user = { id: payload.userId, email: payload.email, fotoPerfil: null };
+
+    // Confere tokenVersion: invalida tokens emitidos antes de troca/redefinição de senha
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: { id: true, email: true, fotoPerfil: true, tokenVersion: true },
+    });
+
+    if (!user || user.tokenVersion !== payload.tokenVersion) {
+      logger.warn("Token com tokenVersion divergente", { userId: payload.userId, path: req.path });
+      rejeitar(res);
+      return;
+    }
+
+    req.user = { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil };
     next();
   } catch {
-    // Log sem stack trace — falha de auth é comum e não é bug
     logger.warn("Token inválido recebido", { path: req.path });
-    res.status(401).json({
-      sucesso: false,
-      codigo:  "UNAUTHORIZED",
-      erro:    "Token inválido ou expirado",
-    });
+    rejeitar(res);
   }
 }
  

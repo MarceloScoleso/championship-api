@@ -36,7 +36,7 @@ router.post("/register",       authLimiter, validate(credenciaisSchema),    regi
 router.post("/login",          authLimiter, validate(credenciaisSchema),    login);
 router.get("/me",              requireAuth,                                  me);
 router.post("/esqueci-senha",  authLimiter, validate(esqueciSenhaSchema),   esqueciSenha);
-router.post("/redefinir-senha",            validate(redefinirSenhaSchema),  redefinirSenha);
+router.post("/redefinir-senha", authLimiter, validate(redefinirSenhaSchema),  redefinirSenha);
 router.post("/alterar-senha",  requireAuth, validate(alterarSenhaSchema),   alterarSenha);
 
 export default router;

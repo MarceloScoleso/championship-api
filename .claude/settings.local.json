@@ -9,7 +9,8 @@
       "Bash(npm install *)",
       "Bash(tasklist //FI \"IMAGENAME eq node.exe\")",
       "Bash(node *)",
-      "Bash(tasklist)"
+      "Bash(tasklist)",
+      "Bash(echo \"EXIT=$?\")"
     ]
   }
 }

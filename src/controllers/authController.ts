@@ -74,10 +74,12 @@ export async function redefinirSenha(req: Request, res: Response, next: NextFunc
 export async function alterarSenha(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const { senhaAtual, novaSenha } = res.locals.body as { senhaAtual: string; novaSenha: string };
-    await authService.alterarSenha(req.user!.id, senhaAtual, novaSenha);
+    const { token } = await authService.alterarSenha(req.user!.id, senhaAtual, novaSenha);
 
+    // Token novo: o JWT antigo foi invalidado pela bump de tokenVersion.
     res.json({
       sucesso: true,
+      dados:    { token },
       mensagem: "Senha alterada com sucesso.",
     });
   } catch (err) { next(err); }

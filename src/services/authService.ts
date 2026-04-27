@@ -26,8 +26,9 @@ function getSecret(): string {
 // ══════════════════════════════════════════════════════════════
  
 export interface TokenPayload {
-  userId: string;
-  email:  string;
+  userId:       string;
+  email:        string;
+  tokenVersion: number;
 }
  
 export interface AuthResult {
@@ -58,11 +59,12 @@ export async function registrar(email: string, senha: string): Promise<AuthResul
  
   const user = await prisma.user.create({
     data: { email: emailNorm, passwordHash },
-    select: { id: true, email: true, fotoPerfil: true, criadoEm: true },
+    select: { id: true, email: true, fotoPerfil: true, criadoEm: true, tokenVersion: true },
   });
- 
-  const token = assinarToken({ userId: user.id, email: user.email });
-  return { token, user };
+
+  const token = assinarToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
+  const { tokenVersion: _, ...userPublic } = user;
+  return { token, user: userPublic };
 }
  
 // ══════════════════════════════════════════════════════════════
@@ -83,8 +85,8 @@ export async function login(email: string, senha: string): Promise<AuthResult> {
   if (!user || !senhaCorreta) {
     throw new BadRequestError("Email ou senha incorretos", "INVALID_CREDENTIALS");
   }
- 
-  const token = assinarToken({ userId: user.id, email: user.email });
+
+  const token = assinarToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
   return { token, user: { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil, criadoEm: user.criadoEm } };
 }
  
@@ -137,10 +139,11 @@ export async function redefinirSenha(token: string, novaSenha: string): Promise<
 
   const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
 
+  // Incrementa tokenVersion para invalidar JWTs emitidos antes da troca
   await prisma.$transaction([
     prisma.user.update({
       where: { id: registro.userId },
-      data:  { passwordHash },
+      data:  { passwordHash, tokenVersion: { increment: 1 } },
     }),
     prisma.passwordResetToken.update({
       where: { id: registro.id },
@@ -157,7 +160,7 @@ export async function alterarSenha(
   userId: string,
   senhaAtual: string,
   novaSenha: string
-): Promise<void> {
+): Promise<{ token: string }> {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new NotFoundError("Usuário");
 
@@ -167,7 +170,21 @@ export async function alterarSenha(
   }
 
   const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
-  await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+
+  // Incrementa tokenVersion para invalidar JWTs antigos; o token retornado
+  // permite que o cliente que acabou de trocar a senha continue logado.
+  const atualizado = await prisma.user.update({
+    where: { id: userId },
+    data:  { passwordHash, tokenVersion: { increment: 1 } },
+    select: { id: true, email: true, tokenVersion: true },
+  });
+
+  const token = assinarToken({
+    userId:       atualizado.id,
+    email:        atualizado.email,
+    tokenVersion: atualizado.tokenVersion,
+  });
+  return { token };
 }
 
 // ══════════════════════════════════════════════════════════════

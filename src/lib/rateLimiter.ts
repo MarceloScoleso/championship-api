@@ -1,18 +1,19 @@
 // src/lib/rateLimiter.ts
-// Rate limiter com sliding window em memória.
+// Rate limiter com sliding window — store em memória ou Redis.
 //
 // DESIGN:
-//   - Interface RateLimiterStore permite trocar a implementação (ex: Redis)
-//     sem mudar nada fora deste arquivo
+//   - Interface RateLimiterStore permite trocar a implementação sem mudar consumers
 //   - Sliding window: mais justo que fixed window — não permite burst no limite
 //   - Chave: pode ser IP, userId, ou IP+userId combinados
-//   - Limpeza automática via setInterval — sem memory leak em produção
+//   - Limpeza automática via setInterval na store em memória (sem memory leak)
 //
-// TROCA PARA REDIS (quando necessário):
-//   Implementar RedisRateLimiterStore com a mesma interface RateLimiterStore
-//   e passar como parâmetro para createRateLimiter(). Zero mudança nos middlewares.
- 
+// SELEÇÃO AUTOMÁTICA:
+//   Se REDIS_URL estiver setada, usa Redis (sobrevive a restart, escala em múltiplas
+//   instâncias). Caso contrário, cai para memória.
+
 import type { Request, Response, NextFunction } from "express";
+import crypto from "crypto";
+import { Redis } from "ioredis";
 import { logger } from "./logger.js";
  
 // ══════════════════════════════════════════════════════════════
@@ -64,9 +65,58 @@ class MemoryRateLimiterStore implements RateLimiterStore {
  
 // Instância singleton — compartilhada entre todos os limiters
 const memoryStore = new MemoryRateLimiterStore();
- 
+
 // Limpeza a cada 5 minutos para evitar memory leak
 setInterval(() => memoryStore.cleanup(), 5 * 60 * 1000).unref(); // .unref() não bloqueia shutdown
+
+// ══════════════════════════════════════════════════════════════
+// IMPLEMENTAÇÃO REDIS — sliding window via sorted set
+// ══════════════════════════════════════════════════════════════
+
+class RedisRateLimiterStore implements RateLimiterStore {
+  constructor(private readonly redis: Redis) {}
+
+  async hit(key: string, windowMs: number): Promise<number> {
+    const now    = Date.now();
+    const cutoff = now - windowMs;
+    // Membro único — evita colisões em hits no mesmo ms
+    const member = `${now}:${crypto.randomBytes(4).toString("hex")}`;
+    const redisKey = `rl:${key}`;
+
+    // MULTI garante atomicidade (não interleave com outras conexões)
+    const result = await this.redis
+      .multi()
+      .zremrangebyscore(redisKey, 0, cutoff)
+      .zadd(redisKey, now, member)
+      .zcard(redisKey)
+      .pexpire(redisKey, windowMs + 60_000)
+      .exec();
+
+    if (!result) return 0;
+    // result[2] = [err, zcard value]
+    return Number(result[2]?.[1] ?? 0);
+  }
+}
+
+// ══════════════════════════════════════════════════════════════
+// SELEÇÃO DA STORE (memória ou Redis)
+// ══════════════════════════════════════════════════════════════
+
+const defaultStore: RateLimiterStore = (() => {
+  const url = process.env.REDIS_URL;
+  if (!url) {
+    logger.info("Rate limiter usando store em memória");
+    return memoryStore;
+  }
+
+  const redis = new Redis(url, {
+    maxRetriesPerRequest: 3,
+    lazyConnect: false,
+  });
+  redis.on("error", (e) => logger.error("Redis erro", { erro: e.message }));
+  redis.on("connect", () => logger.info("Rate limiter conectado ao Redis"));
+  return new RedisRateLimiterStore(redis);
+})();
  
 // ══════════════════════════════════════════════════════════════
 // FACTORY DE MIDDLEWARE
@@ -91,7 +141,7 @@ export function createRateLimiter(opts: RateLimitOptions) {
   const {
     windowMs,
     max,
-    store = memoryStore,
+    store = defaultStore,
     message = "Muitas requisições. Tente novamente em breve.",
     keyFn = defaultKeyFn,
   } = opts;

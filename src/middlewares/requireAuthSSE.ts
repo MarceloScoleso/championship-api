@@ -9,8 +9,9 @@
 import type { Request, Response, NextFunction } from "express";
 import { verificarToken } from "../services/authService.js";
 import { logger } from "../lib/logger.js";
+import prisma from "../lib/prisma.js";
 
-export function requireAuthSSE(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuthSSE(req: Request, res: Response, next: NextFunction): Promise<void> {
   let token: string | undefined;
 
   const header = req.headers.authorization;
@@ -24,7 +25,19 @@ export function requireAuthSSE(req: Request, res: Response, next: NextFunction):
 
   try {
     const payload = verificarToken(token);
-    req.user = { id: payload.userId, email: payload.email, fotoPerfil: null };
+
+    const user = await prisma.user.findUnique({
+      where: { id: payload.userId },
+      select: { id: true, email: true, fotoPerfil: true, tokenVersion: true },
+    });
+
+    if (!user || user.tokenVersion !== payload.tokenVersion) {
+      logger.warn("Token SSE com tokenVersion divergente", { userId: payload.userId, path: req.path });
+      res.status(401).json({ sucesso: false, codigo: "UNAUTHORIZED", erro: "Token inválido ou expirado" });
+      return;
+    }
+
+    req.user = { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil };
     next();
   } catch {
     logger.warn("Token SSE inválido", { path: req.path });

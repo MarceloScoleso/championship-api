@@ -13,6 +13,7 @@ model User {
   passwordHash         String
   fotoPerfil           String?
   criadoEm             DateTime             @default(now())
+  tokenVersion         Int                  @default(0)
   campeonatos          CampeonatoUser[]
   criados              Campeonato[]
   times                Time[]
