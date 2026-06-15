@@ -1,0 +1,53 @@
+name: Migrar banco (Render -> Neon)
+
+# Executa manualmente em: GitHub -> aba Actions -> "Migrar banco (Render -> Neon)" -> Run workflow
+# Pré-requisitos (Settings -> Secrets and variables -> Actions -> New repository secret):
+#   RENDER_DATABASE_URL = External Database URL do Render (com ?sslmode=require)
+#   NEON_DATABASE_URL   = Connection string do Neon (com ?sslmode=require)
+# O banco do Neon deve estar VAZIO (recém-criado) antes de rodar.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  migrar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instalar postgresql-client 16
+        run: |
+          sudo sh -c 'echo "deb https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/pgdg.gpg
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          pg_dump --version
+
+      - name: Dump do Render
+        env:
+          RENDER_DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          pg_dump --no-owner --no-privileges --format=plain "$RENDER_DATABASE_URL" > backup.sql
+          echo "Linhas no dump: $(wc -l < backup.sql)"
+          ls -lh backup.sql
+
+      - name: Guardar backup (artifact para download)
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-sql
+          path: backup.sql
+          retention-days: 14
+
+      - name: Restaurar no Neon
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          psql "$NEON_DATABASE_URL" -v ON_ERROR_STOP=1 -f backup.sql
+          echo "Restore concluído."
+
+      - name: Conferir tabelas no Neon
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          psql "$NEON_DATABASE_URL" -c "\dt"
+          psql "$NEON_DATABASE_URL" -c "SELECT migration_name FROM _prisma_migrations ORDER BY finished_at;"
