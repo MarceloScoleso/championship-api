@@ -2,7 +2,7 @@
 // Seed completo — cria times, campeonatos e gera partidas para teste local.
  
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
+import bcrypt from "bcrypt";
 
 const prisma = new PrismaClient();
 

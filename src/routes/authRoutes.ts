@@ -7,23 +7,39 @@ import { z } from "zod";
 
 const router = Router();
 
-const credenciaisSchema = z.object({
-  email: z.string().email("Email inválido").toLowerCase().trim(),
-  senha: z.string().min(8, "Senha deve ter ao menos 8 caracteres"),
+const emailSchema = z.string().email("Email inválido").toLowerCase().trim();
+
+// Política de senha forte — usada em cadastro e troca/redefinição.
+// max(72): bcrypt só considera os primeiros 72 bytes; truncar silenciosamente é
+// surpreendente e abre espaço para senhas longas inúteis (e DoS de hash).
+const senhaForte = z
+  .string()
+  .min(8, "Senha deve ter ao menos 8 caracteres")
+  .max(72, "Senha deve ter no máximo 72 caracteres")
+  .regex(/[a-z]/, "Inclua ao menos uma letra minúscula")
+  .regex(/[A-Z]/, "Inclua ao menos uma letra maiúscula")
+  .regex(/[0-9]/, "Inclua ao menos um número");
+
+// Cadastro: exige senha forte.
+const registerSchema = z.object({ email: emailSchema, senha: senhaForte });
+
+// Login: não reaplica a política (não vaza as regras nem bloqueia contas
+// legadas com senha que não atende à política atual). Só valida presença.
+const loginSchema = z.object({
+  email: emailSchema,
+  senha: z.string().min(1, "Senha obrigatória"),
 });
 
-const esqueciSenhaSchema = z.object({
-  email: z.string().email("Email inválido").toLowerCase().trim(),
-});
+const esqueciSenhaSchema = z.object({ email: emailSchema });
 
 const redefinirSenhaSchema = z.object({
   token:     z.string().min(1, "Token obrigatório"),
-  novaSenha: z.string().min(8, "Senha deve ter ao menos 8 caracteres"),
+  novaSenha: senhaForte,
 });
 
 const alterarSenhaSchema = z.object({
   senhaAtual: z.string().min(1, "Senha atual obrigatória"),
-  novaSenha:  z.string().min(8, "Nova senha deve ter ao menos 8 caracteres"),
+  novaSenha:  senhaForte,
 });
 
 const authLimiter = createRateLimiter({
@@ -32,8 +48,8 @@ const authLimiter = createRateLimiter({
   message: "Muitas tentativas de autenticação. Aguarde 15 minutos.",
 });
 
-router.post("/register",       authLimiter, validate(credenciaisSchema),    register);
-router.post("/login",          authLimiter, validate(credenciaisSchema),    login);
+router.post("/register",       authLimiter, validate(registerSchema),       register);
+router.post("/login",          authLimiter, validate(loginSchema),          login);
 router.get("/me",              requireAuth,                                  me);
 router.post("/esqueci-senha",  authLimiter, validate(esqueciSenhaSchema),   esqueciSenha);
 router.post("/redefinir-senha", authLimiter, validate(redefinirSenhaSchema),  redefinirSenha);

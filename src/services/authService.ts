@@ -1,7 +1,7 @@
 // src/services/authService.ts
 // Toda a lógica de autenticação — separada de controllers e middlewares.
 
-import bcrypt from "bcryptjs";
+import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import prisma from "../lib/prisma.js";
@@ -78,9 +78,11 @@ export async function login(email: string, senha: string): Promise<AuthResult> {
  
   // Timing-safe: sempre roda bcrypt mesmo se user não existir
   // Evita timing attack que revela se o email está cadastrado
+  // Hash dummy VÁLIDO (formato $2b$, 60 chars) — o bcrypt nativo lança em hash malformado,
+  // diferente do bcryptjs que era tolerante. Mantém o tempo de resposta constante.
   const senhaCorreta = user
     ? await bcrypt.compare(senha, user.passwordHash)
-    : await bcrypt.compare(senha, "$2b$12$invalido.hash.para.timing.seguro.xxxxxxxxxxxxxxxxx");
+    : await bcrypt.compare(senha, "$2b$12$6KxXc912RGeRyxQIQLCHyuzlTodTUv5YZV9nEuI7k9bDa05Yh4ejW");
  
   if (!user || !senhaCorreta) {
     throw new BadRequestError("Email ou senha incorretos", "INVALID_CREDENTIALS");

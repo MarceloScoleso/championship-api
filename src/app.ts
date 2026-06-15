@@ -87,13 +87,15 @@ app.use(
 // ── Observabilidade ───────────────────────────────────────────
 app.use(requestLogger);
 
-// ── Rate limit global (por IP) ────────────────────────────────
-app.use(createRateLimiter({ windowMs: 60_000, max: 100 }));
-
 // ── Health check (sem auth — usado por load balancer / Render) ─
+// Fica ANTES do rate limiter: os probes do Render batem com frequência
+// e não devem ser limitados (429) nem consumir a cota global por IP.
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", versao: "5.0.0", timestamp: new Date().toISOString() });
 });
+
+// ── Rate limit global (por IP) ────────────────────────────────
+app.use(createRateLimiter({ windowMs: 60_000, max: 100 }));
 
 // ── Rotas ─────────────────────────────────────────────────────
 app.use("/api/auth",           authRoutes);

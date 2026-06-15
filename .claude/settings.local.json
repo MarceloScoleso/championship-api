@@ -10,7 +10,13 @@
       "Bash(tasklist //FI \"IMAGENAME eq node.exe\")",
       "Bash(node *)",
       "Bash(tasklist)",
-      "Bash(echo \"EXIT=$?\")"
+      "Bash(echo \"EXIT=$?\")",
+      "PowerShell(npm install *)",
+      "PowerShell(npm *)",
+      "PowerShell(npm audit *)",
+      "Bash(git add *)",
+      "Bash(git commit -q -m ' *)",
+      "Bash(git push *)"
     ]
   }
 }

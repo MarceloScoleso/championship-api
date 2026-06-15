@@ -9,6 +9,7 @@ import type { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
 import { AppError } from "../lib/errors.js";
+import { logger } from "../lib/logger.js";
 
 // Formato padrão de resposta de erro da API
 interface ErrorResponse {
@@ -24,7 +25,20 @@ export function errorHandler(
   res: Response,
   _next: NextFunction // Prefixo _ indica parâmetro obrigatório não utilizado
 ): void {
-  console.error(`[${new Date().toISOString()}] Erro:`, err);
+  // Loga apenas metadados seguros via logger estruturado.
+  // NUNCA o body/headers (PII: email, senha) nem a URL com query (pode conter ?token=).
+  if (err instanceof Error) {
+    logger.error("Erro na requisição", {
+      nome:     err.name,
+      mensagem: err.message,
+      codigo:   (err as { code?: string }).code,
+      method:   req.method,
+      path:     req.path,
+      ...(process.env.NODE_ENV === "development" ? { stack: err.stack } : {}),
+    });
+  } else {
+    logger.error("Erro não-Error na requisição", { method: req.method, path: req.path });
+  }
  
   // ── Erro de validação do Zod ──────────────────────────────────────────
   // Acontece quando req.body não passa no schema de validação
@@ -110,6 +124,6 @@ export function errorHandler(
 export function notFoundHandler(req: Request, res: Response): void {
   res.status(404).json({
     sucesso: false,
-    erro: `Rota não encontrada: ${req.method} ${req.originalUrl}`,
+    erro: `Rota não encontrada: ${req.method} ${req.path}`,
   } satisfies ErrorResponse);
 }

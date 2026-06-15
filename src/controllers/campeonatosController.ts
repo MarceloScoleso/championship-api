@@ -334,16 +334,20 @@ export async function convidarMembro(req: Request<Params, any, any, Query>,
     const { email, role } = res.locals.body as ConvidarMembroInput;
 
     const convidado = await prisma.user.findUnique({ where: { email } });
-    if (!convidado) {
-      res.status(404).json({ sucesso: false, erro: "Usuário não encontrado" }); return;
+
+    // Resposta uniforme — não revela se existe conta com esse email (evita user
+    // enumeration). O convite só surte efeito quando há uma conta correspondente.
+    if (convidado) {
+      await prisma.campeonatoUser.upsert({
+        where: { userId_campeonatoId: { userId: convidado.id, campeonatoId: req.params.id! } },
+        create: { userId: convidado.id, campeonatoId: req.params.id!, role },
+        update: { role },
+      });
     }
- 
-    await prisma.campeonatoUser.upsert({
-      where: { userId_campeonatoId: { userId: convidado.id, campeonatoId: req.params.id! } },
-      create: { userId: convidado.id, campeonatoId: req.params.id!, role },
-      update: { role },
+
+    res.json({
+      sucesso: true,
+      mensagem: `Se houver uma conta com ${email}, o acesso como ${role} foi concedido.`,
     });
- 
-    res.json({ sucesso: true, mensagem: `${email} adicionado como ${role}` });
   } catch (err) { next(err); }
 }
