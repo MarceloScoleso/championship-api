@@ -16,7 +16,13 @@
       "PowerShell(npm audit *)",
       "Bash(git add *)",
       "Bash(git commit -q -m ' *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(npx tsx *)",
+      "Bash(echo \"---EXIT $?---\")",
+      "Bash(rm -f src/services/betsService.ts src/services/betsResolutionService.ts src/controllers/betsController.ts src/routes/betsRoutes.ts)",
+      "Bash(ls src/services/bets* src/controllers/bets* src/routes/bets*)",
+      "PowerShell(Get-Process *)",
+      "Bash(git checkout *)"
     ]
   }
 }

@@ -12,6 +12,7 @@ model User {
   email                String               @unique
   passwordHash         String
   fotoPerfil           String?
+  role                 RoleGlobal           @default(USER)
   criadoEm             DateTime             @default(now())
   tokenVersion         Int                  @default(0)
   campeonatos          CampeonatoUser[]
@@ -233,4 +234,14 @@ enum RoleCampeonato {
   OWNER
   ADMIN
   VIEWER
+}
+
+// Cargo no nível da conta (global no app), independente de campeonato.
+//   USER  → usuário comum: app funciona normalmente
+//   BETA  → cargo especial: enxerga funcionalidades em teste (ex.: sistema de bets)
+//   ADMIN → administrador da plataforma (acesso total)
+enum RoleGlobal {
+  USER
+  BETA
+  ADMIN
 }

@@ -19,6 +19,7 @@ import rankingRoutes     from "./routes/rankingRoutes.js";
 import highlightsRoutes  from "./routes/highlightsRoutes.js";
 import temporadasRoutes  from "./routes/temporadasRoutes.js";
 import eventsRoutes      from "./routes/eventsRoutes.js";
+import oddsRoutes        from "./routes/oddsRoutes.js";
 
 const app = express();
 
@@ -108,6 +109,7 @@ app.use("/api/ranking-global", rankingRoutes);
 app.use("/api/highlights",     highlightsRoutes);
 app.use("/api/temporadas",     temporadasRoutes);
 app.use("/api/events",         eventsRoutes);
+app.use("/api/odds",           oddsRoutes);
 
 // ── Error handlers (sempre por último) ───────────────────────
 app.use(notFoundHandler);

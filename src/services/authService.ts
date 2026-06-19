@@ -7,6 +7,7 @@ import crypto from "crypto";
 import prisma from "../lib/prisma.js";
 import { BadRequestError, NotFoundError } from "../lib/errors.js";
 import { enviarEmailRedefinicaoSenha } from "./emailService.js";
+import type { RoleGlobal } from "@prisma/client";
  
 // ══════════════════════════════════════════════════════════════
 // CONFIGURAÇÃO
@@ -30,13 +31,14 @@ export interface TokenPayload {
   email:        string;
   tokenVersion: number;
 }
- 
+
 export interface AuthResult {
   token: string;
   user: {
     id:         string;
     email:      string;
     fotoPerfil: string | null;
+    role:       RoleGlobal;
     criadoEm:   Date;
   };
 }
@@ -59,7 +61,7 @@ export async function registrar(email: string, senha: string): Promise<AuthResul
  
   const user = await prisma.user.create({
     data: { email: emailNorm, passwordHash },
-    select: { id: true, email: true, fotoPerfil: true, criadoEm: true, tokenVersion: true },
+    select: { id: true, email: true, fotoPerfil: true, role: true, criadoEm: true, tokenVersion: true },
   });
 
   const token = assinarToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
@@ -89,7 +91,7 @@ export async function login(email: string, senha: string): Promise<AuthResult> {
   }
 
   const token = assinarToken({ userId: user.id, email: user.email, tokenVersion: user.tokenVersion });
-  return { token, user: { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil, criadoEm: user.criadoEm } };
+  return { token, user: { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil, role: user.role, criadoEm: user.criadoEm } };
 }
  
 // ══════════════════════════════════════════════════════════════

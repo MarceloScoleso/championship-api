@@ -37,7 +37,7 @@ export async function me(req: Request, res: Response, next: NextFunction): Promi
   try {
     const user = await prisma.user.findUnique({
       where:  { id: req.user!.id },
-      select: { id: true, email: true, fotoPerfil: true, criadoEm: true },
+      select: { id: true, email: true, fotoPerfil: true, role: true, criadoEm: true },
     });
     res.json({ sucesso: true, dados: user });
   } catch (err) { next(err); }

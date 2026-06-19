@@ -28,7 +28,7 @@ export async function requireAuthSSE(req: Request, res: Response, next: NextFunc
 
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
-      select: { id: true, email: true, fotoPerfil: true, tokenVersion: true },
+      select: { id: true, email: true, fotoPerfil: true, role: true, tokenVersion: true },
     });
 
     if (!user || user.tokenVersion !== payload.tokenVersion) {
@@ -37,7 +37,7 @@ export async function requireAuthSSE(req: Request, res: Response, next: NextFunc
       return;
     }
 
-    req.user = { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil };
+    req.user = { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil, role: user.role };
     next();
   } catch {
     logger.warn("Token SSE inválido", { path: req.path });

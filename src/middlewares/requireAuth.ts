@@ -34,10 +34,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   try {
     const payload = verificarToken(token);
 
-    // Confere tokenVersion: invalida tokens emitidos antes de troca/redefinição de senha
+    // Confere tokenVersion: invalida tokens emitidos antes de troca/redefinição de senha.
+    // role lida fresca do banco — revogar cargo especial tem efeito imediato.
     const user = await prisma.user.findUnique({
       where: { id: payload.userId },
-      select: { id: true, email: true, fotoPerfil: true, tokenVersion: true },
+      select: { id: true, email: true, fotoPerfil: true, role: true, tokenVersion: true },
     });
 
     if (!user || user.tokenVersion !== payload.tokenVersion) {
@@ -46,7 +47,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
-    req.user = { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil };
+    req.user = { id: user.id, email: user.email, fotoPerfil: user.fotoPerfil, role: user.role };
     next();
   } catch {
     logger.warn("Token inválido recebido", { path: req.path });

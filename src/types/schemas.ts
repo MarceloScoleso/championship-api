@@ -149,6 +149,18 @@ const intFromQuery = (min: number, max: number, def?: number) =>
     z.number().int().min(min).max(max).optional()
   ).transform((v) => (v === undefined ? def : v));
 
+// ══════════════════════════════════════════════════════════════
+// SCHEMAS: Odds (motor de probabilidades — não é aposta)
+// ══════════════════════════════════════════════════════════════
+export const oddsQuerySchema = z.object({
+  // Filtra os confrontos por rodada (omitido = todas as rodadas pendentes)
+  rodada: z.preprocess(
+    (v) => (v === undefined || v === "" ? undefined : Number(v)),
+    z.number().int().min(1).max(999).optional()
+  ),
+});
+export type OddsQuery = z.infer<typeof oddsQuerySchema>;
+
 export const listarPartidasQuerySchema = z.object({
   status:       z.enum(["PENDENTE", "CONCLUIDA", "CANCELADA"]).optional(),
   fase:         z.enum(["OITAVAS", "QUARTAS", "SEMI", "TERCEIRO_LUGAR", "FINAL"]).optional(),

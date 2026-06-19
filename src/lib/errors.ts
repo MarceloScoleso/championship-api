@@ -27,6 +27,14 @@ export class BadRequestError extends AppError {
   }
 }
  
+// 403 — autenticado, mas sem permissão (ex.: cargo global insuficiente)
+export class ForbiddenError extends AppError {
+  constructor(message = "Acesso negado", code = "FORBIDDEN") {
+    super(message, 403, code);
+    this.name = "ForbiddenError";
+  }
+}
+
 // 404 — recurso não encontrado
 export class NotFoundError extends AppError {
   constructor(resource: string, id?: string) {
