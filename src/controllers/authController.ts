@@ -57,6 +57,17 @@ export async function esqueciSenha(req: Request, res: Response, next: NextFuncti
   } catch (err) { next(err); }
 }
 
+// ── POST /auth/verificar-codigo ───────────────────────────────
+export async function verificarCodigo(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { email, codigo } = res.locals.body as { email: string; codigo: string };
+    await authService.verificarCodigoReset(email, codigo);
+
+    // Checagem não-destrutiva: o código continua válido para redefinir-senha.
+    res.json({ sucesso: true });
+  } catch (err) { next(err); }
+}
+
 // ── POST /auth/redefinir-senha ────────────────────────────────
 export async function redefinirSenha(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {

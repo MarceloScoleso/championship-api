@@ -136,15 +136,15 @@ export async function esquecerSenha(email: string): Promise<void> {
 // REDEFINIR SENHA (via código OTP enviado por email)
 // ══════════════════════════════════════════════════════════════
 
-export async function redefinirSenha(
-  email: string,
-  codigo: string,
-  novaSenha: string
-): Promise<void> {
+/**
+ * Valida (sem consumir) o código OTP de reset de um usuário.
+ * Retorna o usuário e o registro de reset válido, ou lança INVALID_RESET_CODE.
+ * Mensagem genérica em qualquer falha — não revela se o email existe.
+ */
+async function validarCodigoReset(email: string, codigo: string) {
   const emailNorm = email.toLowerCase().trim();
   const user = await prisma.user.findUnique({ where: { email: emailNorm } });
 
-  // Mensagem genérica em qualquer falha — não revela se o email existe.
   const invalido = () =>
     new BadRequestError("Código inválido ou expirado", "INVALID_RESET_CODE");
 
@@ -160,6 +160,25 @@ export async function redefinirSenha(
 
   const codigoConfere = await bcrypt.compare(codigo, registro.token);
   if (!codigoConfere) throw invalido();
+
+  return { user, registro };
+}
+
+/**
+ * Confere o código OTP sem consumi-lo (checagem não-destrutiva).
+ * O código segue válido para o redefinirSenha em seguida.
+ */
+export async function verificarCodigoReset(email: string, codigo: string): Promise<void> {
+  await validarCodigoReset(email, codigo);
+}
+
+export async function redefinirSenha(
+  email: string,
+  codigo: string,
+  novaSenha: string
+): Promise<void> {
+  // Revalida e, só então, consome o código.
+  const { user, registro } = await validarCodigoReset(email, codigo);
 
   const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
 

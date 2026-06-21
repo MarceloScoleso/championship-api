@@ -2,7 +2,7 @@ import { Router } from "express";
 import { validate }     from "../middlewares/validate.js";
 import { requireAuth }  from "../middlewares/requireAuth.js";
 import { createRateLimiter } from "../lib/rateLimiter.js";
-import { register, login, me, esqueciSenha, redefinirSenha, alterarSenha } from "../controllers/authController.js";
+import { register, login, me, esqueciSenha, verificarCodigo, redefinirSenha, alterarSenha } from "../controllers/authController.js";
 import { z } from "zod";
 
 const router = Router();
@@ -32,9 +32,16 @@ const loginSchema = z.object({
 
 const esqueciSenhaSchema = z.object({ email: emailSchema });
 
+const codigoSchema = z.string().trim().regex(/^\d{6}$/, "Código deve ter 6 dígitos");
+
+const verificarCodigoSchema = z.object({
+  email:  emailSchema,
+  codigo: codigoSchema,
+});
+
 const redefinirSenhaSchema = z.object({
   email:     emailSchema,
-  codigo:    z.string().trim().regex(/^\d{6}$/, "Código deve ter 6 dígitos"),
+  codigo:    codigoSchema,
   novaSenha: senhaForte,
 });
 
@@ -53,6 +60,7 @@ router.post("/register",       authLimiter, validate(registerSchema),       regi
 router.post("/login",          authLimiter, validate(loginSchema),          login);
 router.get("/me",              requireAuth,                                  me);
 router.post("/esqueci-senha",  authLimiter, validate(esqueciSenhaSchema),   esqueciSenha);
+router.post("/verificar-codigo", authLimiter, validate(verificarCodigoSchema), verificarCodigo);
 router.post("/redefinir-senha", authLimiter, validate(redefinirSenhaSchema),  redefinirSenha);
 router.post("/alterar-senha",  requireAuth, validate(alterarSenhaSchema),   alterarSenha);
 
