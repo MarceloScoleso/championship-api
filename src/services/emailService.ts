@@ -86,7 +86,13 @@ function criarTransporte(): Transporter {
     host:   cfg.host,
     port:   cfg.port,
     secure: cfg.secure,
+    // Em portas não-seguras (587/2525) força STARTTLS — evita handshake travado.
+    requireTLS: !cfg.secure,
     auth:   { user: cfg.user, pass: cfg.pass },
+    // Timeouts curtos: falha rápido e claro em vez de pendurar até ETIMEDOUT genérico.
+    connectionTimeout: 10_000, // 10s para abrir o socket
+    greetingTimeout:   10_000, // 10s para o servidor responder o saudação
+    socketTimeout:     15_000, // 15s de inatividade
   });
 }
 
