@@ -6,7 +6,7 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import prisma from "../lib/prisma.js";
 import { BadRequestError, NotFoundError } from "../lib/errors.js";
-import { enviarEmailRedefinicaoSenha } from "./emailService.js";
+import { enviarCodigoRedefinicaoSenha } from "./emailService.js";
 import type { RoleGlobal } from "@prisma/client";
  
 // ══════════════════════════════════════════════════════════════
@@ -117,41 +117,65 @@ export async function esquecerSenha(email: string): Promise<void> {
   // Responde sempre com sucesso — evita user enumeration
   if (!user) return;
 
-  // Invalida tokens anteriores do usuário
+  // Invalida códigos anteriores do usuário
   await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
 
-  const token     = crypto.randomBytes(32).toString("hex");
-  const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hora
+  // Código OTP de 6 dígitos (com zeros à esquerda). Guardamos só o HASH no banco.
+  const codigo     = crypto.randomInt(0, 1_000_000).toString().padStart(6, "0");
+  const codigoHash = await bcrypt.hash(codigo, BCRYPT_ROUNDS);
+  const expiresAt  = new Date(Date.now() + 15 * 60 * 1000); // 15 minutos
 
   await prisma.passwordResetToken.create({
-    data: { userId: user.id, token, expiresAt },
+    data: { userId: user.id, token: codigoHash, expiresAt },
   });
 
-  await enviarEmailRedefinicaoSenha(emailNorm, token);
+  await enviarCodigoRedefinicaoSenha(emailNorm, codigo);
 }
 
 // ══════════════════════════════════════════════════════════════
-// REDEFINIR SENHA (via token de email)
+// REDEFINIR SENHA (via código OTP enviado por email)
 // ══════════════════════════════════════════════════════════════
 
-export async function redefinirSenha(token: string, novaSenha: string): Promise<void> {
-  const registro = await prisma.passwordResetToken.findUnique({ where: { token } });
+export async function redefinirSenha(
+  email: string,
+  codigo: string,
+  novaSenha: string
+): Promise<void> {
+  const emailNorm = email.toLowerCase().trim();
+  const user = await prisma.user.findUnique({ where: { email: emailNorm } });
 
-  if (!registro || registro.usedAt || registro.expiresAt < new Date()) {
-    throw new BadRequestError("Token inválido ou expirado", "INVALID_RESET_TOKEN");
-  }
+  // Mensagem genérica em qualquer falha — não revela se o email existe.
+  const invalido = () =>
+    new BadRequestError("Código inválido ou expirado", "INVALID_RESET_CODE");
+
+  if (!user) throw invalido();
+
+  // Pega o código mais recente do usuário ainda válido e não usado.
+  const registro = await prisma.passwordResetToken.findFirst({
+    where:   { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
+    orderBy: { criadoEm: "desc" },
+  });
+
+  if (!registro) throw invalido();
+
+  const codigoConfere = await bcrypt.compare(codigo, registro.token);
+  if (!codigoConfere) throw invalido();
 
   const passwordHash = await bcrypt.hash(novaSenha, BCRYPT_ROUNDS);
 
-  // Incrementa tokenVersion para invalidar JWTs emitidos antes da troca
+  // Incrementa tokenVersion para invalidar JWTs emitidos antes da troca.
+  // Marca o código como usado (single-use) e remove os demais do usuário.
   await prisma.$transaction([
     prisma.user.update({
-      where: { id: registro.userId },
+      where: { id: user.id },
       data:  { passwordHash, tokenVersion: { increment: 1 } },
     }),
     prisma.passwordResetToken.update({
       where: { id: registro.id },
       data:  { usedAt: new Date() },
+    }),
+    prisma.passwordResetToken.deleteMany({
+      where: { userId: user.id, id: { not: registro.id } },
     }),
   ]);
 }

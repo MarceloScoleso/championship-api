@@ -26,12 +26,13 @@ model User {
 model PasswordResetToken {
   id        String    @id @default(uuid())
   userId    String
-  token     String    @unique
+  token     String    // hash (bcrypt) do código OTP de 6 dígitos — consultado por userId, não único
   expiresAt DateTime
   usedAt    DateTime?
   criadoEm  DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@index([userId])
   @@map("password_reset_tokens")
 }
 

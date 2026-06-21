@@ -60,8 +60,8 @@ export async function esqueciSenha(req: Request, res: Response, next: NextFuncti
 // ── POST /auth/redefinir-senha ────────────────────────────────
 export async function redefinirSenha(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { token, novaSenha } = res.locals.body as { token: string; novaSenha: string };
-    await authService.redefinirSenha(token, novaSenha);
+    const { email, codigo, novaSenha } = res.locals.body as { email: string; codigo: string; novaSenha: string };
+    await authService.redefinirSenha(email, codigo, novaSenha);
 
     res.json({
       sucesso: true,

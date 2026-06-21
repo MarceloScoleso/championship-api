@@ -33,7 +33,8 @@ const loginSchema = z.object({
 const esqueciSenhaSchema = z.object({ email: emailSchema });
 
 const redefinirSenhaSchema = z.object({
-  token:     z.string().min(1, "Token obrigatório"),
+  email:     emailSchema,
+  codigo:    z.string().trim().regex(/^\d{6}$/, "Código deve ter 6 dígitos"),
   novaSenha: senhaForte,
 });
 

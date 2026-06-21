@@ -9,6 +9,7 @@
 import "dotenv/config"; // Deve ser o primeiro import!
 import app from "./app.js";
 import prisma from "./lib/prisma.js";
+import { validarConfigSMTP } from "./services/emailService.js";
  
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3000;
  
@@ -22,7 +23,10 @@ async function main() {
     console.error("❌ Falha ao conectar com o banco de dados:", error);
     process.exit(1);
   }
- 
+
+  // Valida config de SMTP na subida (não derruba o processo, só avisa em log)
+  validarConfigSMTP();
+
   const server = app.listen(PORT, () => {
     console.log(`🚀 Servidor rodando em http://localhost:${PORT}`);
     console.log(`📋 Health check: http://localhost:${PORT}/health`);
