@@ -8,7 +8,7 @@ import {
   criarCampeonato, listarCampeonatos, buscarCampeonato,
   gerarPartidasCampeonato, buscarTabela, buscarChaveamento,
   buscarHistorico, inscreverTimes, removerTime, convidarMembro,
-  atualizarCampeonato,
+  atualizarCampeonato, buscarShotsResenha,
 } from "../controllers/campeonatosController.js";
 import { listarPartidas } from "../controllers/partidasController.js";
  
@@ -30,6 +30,7 @@ router.delete("/:id/times/:timeId",      removerTime);
 router.post("/:id/gerar-partidas",       validate(gerarPartidasSchema), gerarPartidasCampeonato);
 router.get("/:id/partidas",              jogoLimiter,   listarPartidas);
 router.get("/:id/tabela",                tabelaLimiter, buscarTabela);
+router.get("/:id/resenha/shots",         tabelaLimiter, buscarShotsResenha);
 router.get("/:id/chaveamento",           buscarChaveamento);
 router.get("/:id/bracket",               buscarChaveamento);   // alias REST
 router.get("/:id/historico",             buscarHistorico);

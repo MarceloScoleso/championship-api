@@ -5,6 +5,7 @@ import  prisma  from "../lib/prisma.js";
 import type { CriarCampeonatoInput, GerarPartidasInput, AtualizarCampeonatoInput, ConvidarMembroInput } from "../types/schemas.js";
 import { gerarPartidas } from "../services/geracaoPartidasService.js";
 import { calcularClassificacao } from "../services/classificacaoService.js";
+import { calcularShotsRanking } from "../services/resenhaService.js";
 import { serializarCriterios } from "../services/campeonatoService.js";
 import { CRITERIOS_PADRAO } from "../services/criteriosDesempate.js";
 import {
@@ -181,6 +182,23 @@ export async function buscarTabela(req: Request<Params, any, any, Query>,
   } catch (err) { next(err); }
 }
  
+// ── GET /campeonatos/:id/resenha/shots ────────────────────────
+// Ranking de shots do modo resenha: fatos crus por time somando TODAS as
+// partidas concluídas (grupos E mata-mata). Funciona para qualquer tipo,
+// inclusive MATA_MATA puro — diferente da tabela.
+export async function buscarShotsResenha(req: Request<Params, any, any, Query>,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    await assertPermissao(req.params.id!, req.user!.id, ["OWNER", "ADMIN", "VIEWER"]);
+
+    const dados = await calcularShotsRanking(req.params.id!);
+
+    res.json({ sucesso: true, dados });
+  } catch (err) { next(err); }
+}
+
 // ── GET /campeonatos/:id/chaveamento (/bracket) ───────────────
 export async function buscarChaveamento(req: Request<Params, any, any, Query>,
   res: Response,
