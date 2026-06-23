@@ -81,6 +81,28 @@ const estatisticasSchema = z.object({
 // ══════════════════════════════════════════════════════════════
 // SCHEMAS: Registro de resultado de partida
 // ══════════════════════════════════════════════════════════════
+// Desempate de mata-mata: vencedor explícito quando o tempo normal empata.
+// A checagem de vencedorId pertencer à partida fica no service (tem os timeIds).
+const desempateSchema = z.object({
+  tipo: z.enum(["PRORROGACAO", "GOL_DE_OURO", "PENALTIS", "DECISAO_MANUAL"]),
+  vencedorId: z.string().uuid(),
+  golsCasaProrrogacao: z.number().int().min(0).optional(),
+  golsForaProrrogacao: z.number().int().min(0).optional(),
+  penaltisCasa: z.number().int().min(0).optional(),
+  penaltisFora: z.number().int().min(0).optional(),
+}).refine(
+  // PENALTIS exige placar dos pênaltis e que alguém tenha vencido (diferentes).
+  (d) => {
+    if (d.tipo !== "PENALTIS") return true;
+    return (
+      d.penaltisCasa !== undefined &&
+      d.penaltisFora !== undefined &&
+      d.penaltisCasa !== d.penaltisFora
+    );
+  },
+  { message: "Pênaltis exige placar de casa e fora diferentes (alguém precisa vencer)" }
+);
+
 export const registrarResultadoSchema = z.object({
   golsCasa: z.number().int().min(0, "Gols não podem ser negativos"),
   golsFora: z.number().int().min(0, "Gols não podem ser negativos"),
@@ -90,6 +112,8 @@ export const registrarResultadoSchema = z.object({
 
   estatisticasCasa: estatisticasSchema,
   estatisticasFora: estatisticasSchema,
+
+  desempate: desempateSchema.optional(),
 }).refine(
   // Valida que a soma de posse de bola (se ambas informadas) seja ~100%
   (data) => {

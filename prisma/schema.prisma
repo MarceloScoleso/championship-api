@@ -146,6 +146,12 @@ model Partida {
   estatisticaForaId String?             @unique
   dataPrevista      DateTime?
   dataRealizacao    DateTime?
+  vencedorId          String?
+  tipoDesempate       TipoDesempate?
+  golsCasaProrrogacao Int?
+  golsForaProrrogacao Int?
+  penaltisCasa        Int?
+  penaltisFora        Int?
   criadoEm          DateTime            @default(now())
   atualizadoEm      DateTime            @updatedAt
   logs              LogPartida[]
@@ -230,6 +236,13 @@ enum FaseMataMata {
   SEMI
   TERCEIRO_LUGAR
   FINAL
+}
+
+enum TipoDesempate {
+  PRORROGACAO
+  GOL_DE_OURO
+  PENALTIS
+  DECISAO_MANUAL
 }
 
 enum RoleCampeonato {

@@ -22,6 +22,12 @@ interface SnapshotPartida {
   golsFora:         number | null;
   status:           string;
   dataRealizacao:   Date | null;
+  vencedorId:          string | null;
+  tipoDesempate:       string | null;
+  golsCasaProrrogacao: number | null;
+  golsForaProrrogacao: number | null;
+  penaltisCasa:        number | null;
+  penaltisFora:        number | null;
   estatisticaCasa:  Record<string, unknown> | null;
   estatisticaFora:  Record<string, unknown> | null;
 }
@@ -36,13 +42,22 @@ export async function registrarResultado(
 ): Promise<void> {
   const partida = await prisma.partida.findUnique({
     where: { id: partidaId },
-    include: { estatisticaCasa: true, estatisticaFora: true },
+    include: {
+      estatisticaCasa: true,
+      estatisticaFora: true,
+      campeonato: { select: { tipo: true, formatoMataMata: true } },
+    },
   });
- 
+
   if (!partida) throw new NotFoundError("Partida", partidaId);
- 
+
   // ── Validações de integridade ────────────────────────────────
   validarRegistroResultado(partida);
+
+  // ── Desempate de mata-mata ───────────────────────────────────
+  // O gate só vale para partidas eliminatórias (faseMataMata != null).
+  // Rodada / pontos corridos ignoram desempate por completo.
+  await validarDesempateMataMata(partida, input);
  if (partida.status === "CONCLUIDA" && !input.permitirEdicao) {
   throw new BadRequestError(
     "Resultado já registrado. Use modo edição explícito.",
@@ -86,6 +101,14 @@ export async function registrarResultado(
         dataRealizacao: input.dataRealizacao ?? new Date(),
         estatisticaCasaId: estatCasaId,
         estatisticaForaId: estatForaId,
+        // Desempate (mata-mata). Quando não informado, zera explicitamente
+        // para que uma edição que removeu o desempate não deixe lixo antigo.
+        vencedorId:          input.desempate?.vencedorId ?? null,
+        tipoDesempate:       input.desempate?.tipo ?? null,
+        golsCasaProrrogacao: input.desempate?.golsCasaProrrogacao ?? null,
+        golsForaProrrogacao: input.desempate?.golsForaProrrogacao ?? null,
+        penaltisCasa:        input.desempate?.penaltisCasa ?? null,
+        penaltisFora:        input.desempate?.penaltisFora ?? null,
       },
       include: { estatisticaCasa: true, estatisticaFora: true },
     });
@@ -165,7 +188,14 @@ export async function removerResultado(partidaId: string): Promise<void> {
  
     const partidaAtualizada = await tx.partida.update({
       where: { id: partidaId },
-      data: { golsCasa: null, golsFora: null, status: "PENDENTE", dataRealizacao: null },
+      data: {
+        golsCasa: null, golsFora: null, status: "PENDENTE", dataRealizacao: null,
+        // Limpa o desempate junto — senão um vencedorId órfão decidiria
+        // o avanço de fase mesmo sem resultado registrado.
+        vencedorId: null, tipoDesempate: null,
+        golsCasaProrrogacao: null, golsForaProrrogacao: null,
+        penaltisCasa: null, penaltisFora: null,
+      },
     });
  
     await tx.logPartida.create({
@@ -235,6 +265,12 @@ function capturarEstado(partida: {
   golsFora: number | null;
   status: string;
   dataRealizacao: Date | null;
+  vencedorId?: string | null;
+  tipoDesempate?: string | null;
+  golsCasaProrrogacao?: number | null;
+  golsForaProrrogacao?: number | null;
+  penaltisCasa?: number | null;
+  penaltisFora?: number | null;
   estatisticaCasa: Record<string, unknown> | null;
   estatisticaFora: Record<string, unknown> | null;
 }): SnapshotPartida {
@@ -243,6 +279,12 @@ function capturarEstado(partida: {
     golsFora:       partida.golsFora,
     status:         partida.status,
     dataRealizacao: partida.dataRealizacao,
+    vencedorId:          partida.vencedorId ?? null,
+    tipoDesempate:       partida.tipoDesempate ?? null,
+    golsCasaProrrogacao: partida.golsCasaProrrogacao ?? null,
+    golsForaProrrogacao: partida.golsForaProrrogacao ?? null,
+    penaltisCasa:        partida.penaltisCasa ?? null,
+    penaltisFora:        partida.penaltisFora ?? null,
     estatisticaCasa: partida.estatisticaCasa
       ? omitirCampos(partida.estatisticaCasa, ["partidaCasa", "partidaFora"])
       : null,
@@ -252,6 +294,63 @@ function capturarEstado(partida: {
   };
 }
  
+// ── Desempate de mata-mata ────────────────────────────────────
+// Valida o vencedor informado e aplica o GATE DE INTEGRIDADE: um
+// confronto eliminatório que termina empatado E é decisivo exige
+// `desempate`. Rodada / pontos corridos (faseMataMata === null) saem cedo.
+async function validarDesempateMataMata(
+  partida: {
+    id: string;
+    timeCasaId: string;
+    timeForaId: string;
+    idaId: string | null;
+    faseMataMata: import("@prisma/client").FaseMataMata | null;
+    campeonato: { tipo: string; formatoMataMata: string };
+  },
+  input: RegistrarResultadoInput
+): Promise<void> {
+  // Se veio desempate, o vencedor tem que ser um dos dois times da partida.
+  if (input.desempate) {
+    const { vencedorId } = input.desempate;
+    if (vencedorId !== partida.timeCasaId && vencedorId !== partida.timeForaId) {
+      throw new BadRequestError("Vencedor inválido", "DESEMPATE_VENCEDOR_INVALIDO");
+    }
+  }
+
+  // Gate só se aplica a mata-mata.
+  if (partida.faseMataMata === null) return;
+
+  let empateDecisivo = false;
+
+  if (partida.idaId) {
+    // ── Volta (jogo 2): decide pelo agregado dos dois jogos. ──
+    // Os mandos invertem entre ida e volta, então o time da casa da
+    // ida é o visitante da volta (e vice-versa).
+    const ida = await prisma.partida.findUnique({
+      where: { id: partida.idaId },
+      select: { golsCasa: true, golsFora: true },
+    });
+    if (ida) {
+      const aggCasaIda = (ida.golsCasa ?? 0) + input.golsFora; // time mandante da ida
+      const aggForaIda = (ida.golsFora ?? 0) + input.golsCasa; // time visitante da ida
+      empateDecisivo = aggCasaIda === aggForaIda;
+    }
+  } else if (partida.campeonato.formatoMataMata === "IDA_E_VOLTA") {
+    // ── Ida (jogo 1 de ida-e-volta): nunca decide sozinha. ──
+    return;
+  } else {
+    // ── Jogo único: empate decisivo é simplesmente o placar igual. ──
+    empateDecisivo = input.golsCasa === input.golsFora;
+  }
+
+  if (empateDecisivo && !input.desempate) {
+    throw new BadRequestError(
+      "Mata-mata empatado exige desempate",
+      "DESEMPATE_OBRIGATORIO"
+    );
+  }
+}
+
 function limparUndefined<T extends object>(obj: T): Partial<T> {
   return Object.fromEntries(
     Object.entries(obj).filter(([, v]) => v !== undefined)

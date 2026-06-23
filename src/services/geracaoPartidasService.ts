@@ -426,6 +426,7 @@ type PartidaSimples = {
   golsFora: number | null;
   jogo: number | null;
   idaId: string | null;
+  vencedorId: string | null;
 };
  
 function agruparConfrontos(partidas: PartidaSimples[]): PartidaSimples[][] {
@@ -439,12 +440,18 @@ function agruparConfrontos(partidas: PartidaSimples[]): PartidaSimples[][] {
 }
  
 function determinarVencedor(confronto: PartidaSimples[], formato: string): string {
+  // Desempate explícito tem prioridade sobre os gols: se qualquer partida
+  // do confronto registrou um vencedorId, é ele quem avança.
+  for (const p of confronto) {
+    if (p.vencedorId) return p.vencedorId;
+  }
+
   if (confronto.length === 1) {
     const p = confronto[0];
     if (!p) throw new Error("Confronto inválido");
     const gc = p.golsCasa ?? 0;
     const gf = p.golsFora ?? 0;
-    // Empate: critério simples — time da casa avança (em produção: pênaltis)
+    // Sem desempate registrado: decidido no tempo normal pelos gols.
     return gc >= gf ? p.timeCasaId : p.timeForaId;
   }
  
@@ -481,11 +488,13 @@ async function encerrarCampeonato(campeonatoId: string, faseFinal: FaseMataMata)
     orderBy: { criadoEm: "desc" },
   });
   if (!final) return;
- 
+
+  // Vencedor explícito (desempate) tem prioridade sobre os gols.
   const campeaoId =
-    (final.golsCasa ?? 0) >= (final.golsFora ?? 0)
+    final.vencedorId ??
+    ((final.golsCasa ?? 0) >= (final.golsFora ?? 0)
       ? final.timeCasaId
-      : final.timeForaId;
+      : final.timeForaId);
  
   await prisma.campeonato.update({
     where: { id: campeonatoId },
