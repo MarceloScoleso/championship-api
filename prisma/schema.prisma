@@ -47,6 +47,7 @@ model Campeonato {
   classificadosPorGrupo Int                     @default(2)
   formatoMataMata       FormatoMataMata         @default(JOGO_UNICO)
   status                StatusCampeonato        @default(RASCUNHO)
+  modoResenha           Boolean                 @default(false)
   sorteioSeed           String                  @default(uuid())
   criteriosDesempate    Json?
   temporada             String?

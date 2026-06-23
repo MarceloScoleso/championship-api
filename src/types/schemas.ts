@@ -45,6 +45,9 @@ export const criarCampeonatoSchema = z.object({
   // Quantos times de cada grupo avançam no MISTO
   classificadosPorGrupo: z.number().int().min(1).max(8).optional().default(2),
   timeIds: z.array(uuid).optional().default([]),
+  // Modo resenha (motor de odds / card compartilhável). Só pode ser ligado aqui,
+  // na criação — é imutável depois. Exige cargo global BETA/ADMIN (checado no controller).
+  modoResenha: z.boolean().optional().default(false),
 });
 export type CriarCampeonatoInput = z.infer<typeof criarCampeonatoSchema>;
  

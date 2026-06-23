@@ -11,6 +11,7 @@
 // usuário) e as odds ficam mais afiadas — sem nenhum trabalho manual.
 
 import prisma from "../lib/prisma.js";
+import { BadRequestError } from "../lib/errors.js";
 import { assertPermissao } from "./authorizationService.js";
 import { calcularStatsTimes, type TeamStatsAgregado } from "./teamStatsService.js";
 
@@ -117,8 +118,17 @@ export async function calcularOddsCampeonato(
 
   const campeonato = await prisma.campeonato.findUniqueOrThrow({
     where: { id: campeonatoId },
-    select: { id: true, nome: true, tipo: true, status: true },
+    select: { id: true, nome: true, tipo: true, status: true, modoResenha: true },
   });
+
+  // Modo resenha é definido na criação e é imutável. Sem ele, o motor de odds
+  // simplesmente não existe para este campeonato.
+  if (!campeonato.modoResenha) {
+    throw new BadRequestError(
+      "Este campeonato não foi criado com o modo resenha ativo",
+      "MODO_RESENHA_INATIVO"
+    );
+  }
 
   // Times do campeonato (nome/foto) + partidas pendentes
   const [participacoes, partidas, statsTodos] = await Promise.all([

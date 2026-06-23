@@ -13,7 +13,7 @@ import {
   registrarOwner,
 } from "../services/authorizationService.js";
 import { eventBus } from "../services/eventBus.js";
-import { BadRequestError } from "../lib/errors.js";
+import { BadRequestError, ForbiddenError } from "../lib/errors.js";
 
 // Garante que TODOS os timeIds pertencem ao usuário — evita inscrever time alheio.
 async function assertTimesPertencemAoUser(timeIds: string[], userId: string): Promise<void> {
@@ -28,8 +28,17 @@ async function assertTimesPertencemAoUser(timeIds: string[], userId: string): Pr
 export async function criarCampeonato(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const userId = req.user!.id;
-    const { nome, tipo, formatoMataMata, classificadosPorGrupo, timeIds } =
+    const { nome, tipo, formatoMataMata, classificadosPorGrupo, timeIds, modoResenha } =
       res.locals.body as CriarCampeonatoInput;
+
+    // Modo resenha (motor de odds) é uma feature de cargo BETA/ADMIN. Só pode ser
+    // ligado na criação — depois é imutável (não há PATCH que altere o flag).
+    if (modoResenha && req.user!.role !== "BETA" && req.user!.role !== "ADMIN") {
+      throw new ForbiddenError(
+        "Modo resenha disponível apenas para contas BETA",
+        "MODO_RESENHA_FORBIDDEN"
+      );
+    }
 
     await assertTimesPertencemAoUser(timeIds, userId);
 
@@ -40,6 +49,7 @@ export async function criarCampeonato(req: Request, res: Response, next: NextFun
           nome, tipo,
           formatoMataMata: formatoMataMata as any,
           classificadosPorGrupo,
+          modoResenha,
           criteriosDesempate: serializarCriterios(CRITERIOS_PADRAO),
           userId,
           times: { create: timeIds.map((timeId) => ({ timeId })) },
