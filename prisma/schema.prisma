@@ -80,6 +80,13 @@ model Time {
   foto         String?
   criadoEm     DateTime         @default(now())
   atualizadoEm DateTime         @updatedAt
+  // Descrição "engraçada" da carreira do time, gerada por IA (Gemini Flash) e
+  // cacheada. O hash detecta quando os números mudaram e a descrição deve ser
+  // regenerada; enquanto o hash bater, servimos o texto cacheado sem chamar a IA.
+  descricaoIA      String?
+  descricaoIAFonte String?
+  descricaoIAHash  String?
+  descricaoIAEm    DateTime?
   user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   campeonatos  CampeonatoTime[]
   campeao      Campeonato[]     @relation("Campeao")

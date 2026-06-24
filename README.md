@@ -147,6 +147,55 @@ Response `dados`:
 
 ---
 
+### `GET /api/times/:id/historico`  *(novo)*
+
+Histórico/carreira do time agregado entre **todos** os campeonatos do usuário, com recordes,
+breakdown por campeonato e uma descrição "engraçada" gerada por IA (cacheada).
+
+Isolamento tenant: 404 se o time não existir ou for de outro usuário.
+
+Response `dados`:
+```json
+{
+  "time": { "id": "...", "nome": "Palmeiras", "foto": null },
+  "stats": {
+    "jogos": 20, "vitorias": 12, "empates": 4, "derrotas": 4,
+    "golsPro": 38, "golsContra": 19, "saldoGols": 19, "pontos": 40,
+    "aproveitamento": 0.6667, "campeonatos": 3, "titulos": 1, "vices": 1
+  },
+  "campeonatos": [
+    { "id": "...", "nome": "Brasileirão", "tipo": "PONTOS_CORRIDOS", "status": "FINALIZADO",
+      "posicao": 1, "totalTimes": 8, "campeao": true,
+      "jogos": 14, "vitorias": 9, "empates": 3, "derrotas": 2, "golsPro": 28, "golsContra": 12 }
+  ],
+  "recordes": {
+    "maiorGoleada": { "golsPro": 5, "golsContra": 0, "adversarioNome": "...", "adversarioFoto": null, "campeonatoNome": "..." },
+    "piorDerrota":  { "golsPro": 0, "golsContra": 4, "adversarioNome": "...", "adversarioFoto": null, "campeonatoNome": "..." },
+    "maiorSeqVitorias": 5, "maiorSeqInvicto": 9, "jogosSemSofrer": 7
+  },
+  "descricao": { "texto": "...", "fonte": "ia", "atualizadoEm": "2026-06-24T12:00:00.000Z" }
+}
+```
+
+- `campeonatos[]` ordenado do mais recente ao mais antigo (`criadoEm desc`). `posicao` é a
+  **colocação final** do time nos três formatos (helper `colocacoesFinais`):
+  - **PONTOS_CORRIDOS** — posição na tabela.
+  - **MATA_MATA** — pela fase de eliminação: campeão `1`, vice `2`, `3`/`4` quando há disputa de
+    3º lugar (senão semifinalistas dividem o `3`), e faixas `5`/`9` para quem caiu nas
+    quartas/oitavas (empate técnico de fase).
+  - **MISTO** — mata-mata primeiro (mesma regra acima); os eliminados na fase de grupos vêm
+    depois, em posições sequenciais a partir de `nº de classificados ao mata-mata + 1`.
+  - `vices` (em `stats`) conta campeonatos FINALIZADO com `posicao === 2` — agora captura o
+    vice-campeão de mata-mata e misto também (perdedor da final).
+- `recordes.maiorSeqInvicto` = maior sequência sem derrota; `jogosSemSofrer` = total de clean sheets.
+- **`descricao`** é gerada pela **Gemini Flash** (free tier) e **cacheada no banco** (colunas
+  `descricaoIA*` em `Time`). Um hash dos números de carreira decide quando regenerar: enquanto o
+  hash bate, servimos o texto cacheado sem chamar a IA. Requer `GEMINI_API_KEY` no ambiente
+  (Render/`.env`) — **sem a chave, ou em qualquer falha/timeout, `descricao.texto = null`** e o
+  endpoint continua funcionando (o app usa um template local).
+
+---
+
 ### `PATCH /api/campeonatos/:id`  *(novo)*
 
 Body: `{ "nome"?: string, "temporada"?: string | null }`. Exige role `OWNER` ou `ADMIN`.

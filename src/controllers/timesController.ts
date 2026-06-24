@@ -12,6 +12,8 @@
   import prisma from "../lib/prisma.js";
   import type { CriarTimeInput } from "../types/schemas.js";
   import { calcularStatsTimes } from "../services/teamStatsService.js";
+  import { colocacoesFinais } from "../services/classificacaoService.js";
+  import { obterDescricaoIA } from "../services/teamDescriptionService.js";
   import { eventBus } from "../services/eventBus.js";
   
   // ── POST /times ───────────────────────────────────────────────────────────
@@ -275,6 +277,181 @@
             ? { ...s.maiorGoleadaSofrida, adversario: adversariosMap.get(s.maiorGoleadaSofrida.adversarioId) ?? null }
             : null,
           ultimasPartidas,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ── GET /times/:id/historico ──────────────────────────────────
+  // Histórico/carreira do time agregado entre TODOS os campeonatos do usuário,
+  // com recordes, breakdown por campeonato e descrição "engraçada" por IA (cacheada).
+  export async function buscarHistoricoTime(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const userId = req.user!.id;
+      const { id } = req.params;
+      if (!id || Array.isArray(id)) {
+        res.status(400).json({ sucesso: false, erro: "ID inválido" });
+        return;
+      }
+
+      const time = await prisma.time.findUnique({ where: { id } });
+      if (!time || time.userId !== userId) {
+        res.status(404).json({ sucesso: false, erro: "Time não encontrado" });
+        return;
+      }
+
+      // 1. Base: stats agregados globais (V/E/D, gols, títulos, goleadas, partidas).
+      const stats = await calcularStatsTimes({ userId, timeIds: [id] });
+      const s = stats[0]!;
+
+      // 2. Uma única passada pelas partidas cronológicas para derivar:
+      //    - métricas novas (maiorSeqInvicto, jogosSemSofrer);
+      //    - stats por campeonato (jogos/V/E/D/gols dentro de cada um).
+      interface CampStat {
+        jogos: number; vitorias: number; empates: number; derrotas: number;
+        golsPro: number; golsContra: number;
+      }
+      const statPorCampeonato = new Map<string, CampStat>();
+      const partidaParaCampeonato = new Map<string, string>();
+      let maiorSeqInvicto = 0, seqInvictoAtual = 0, jogosSemSofrer = 0;
+
+      for (const p of s.partidasOrdenadas) {
+        const ehCasa = p.timeCasaId === id;
+        const meus  = ehCasa ? (p.golsCasa ?? 0) : (p.golsFora ?? 0);
+        const deles = ehCasa ? (p.golsFora ?? 0) : (p.golsCasa ?? 0);
+
+        partidaParaCampeonato.set(p.id, p.campeonatoId);
+
+        if (deles === 0) jogosSemSofrer++;
+        if (meus >= deles) { // vitória ou empate = sem derrota
+          seqInvictoAtual++;
+          if (seqInvictoAtual > maiorSeqInvicto) maiorSeqInvicto = seqInvictoAtual;
+        } else {
+          seqInvictoAtual = 0;
+        }
+
+        let cs = statPorCampeonato.get(p.campeonatoId);
+        if (!cs) {
+          cs = { jogos: 0, vitorias: 0, empates: 0, derrotas: 0, golsPro: 0, golsContra: 0 };
+          statPorCampeonato.set(p.campeonatoId, cs);
+        }
+        cs.jogos++;
+        cs.golsPro    += meus;
+        cs.golsContra += deles;
+        if      (meus > deles)  cs.vitorias++;
+        else if (meus === deles) cs.empates++;
+        else                     cs.derrotas++;
+      }
+
+      // 3. Campeonatos disputados (mais recente → mais antigo).
+      const participacoes = await prisma.campeonatoTime.findMany({
+        where: { timeId: id, campeonato: { userId } },
+        select: {
+          campeonato: {
+            select: { id: true, nome: true, tipo: true, status: true, campeaoId: true, criadoEm: true },
+          },
+        },
+        orderBy: { campeonato: { criadoEm: "desc" } },
+      });
+
+      const ZERO: CampStat = { jogos: 0, vitorias: 0, empates: 0, derrotas: 0, golsPro: 0, golsContra: 0 };
+      const campNomeMap = new Map<string, string>();
+      let vices = 0;
+
+      const campeonatos = [];
+      for (const part of participacoes) {
+        const c = part.campeonato;
+        campNomeMap.set(c.id, c.nome);
+        const cs = statPorCampeonato.get(c.id) ?? ZERO;
+        const campeao = c.campeaoId === id;
+
+        // Colocação final do time nos três formatos (PONTOS_CORRIDOS, MATA_MATA,
+        // MISTO). Campeão=1, vice=2, 3º/4º com disputa de 3º lugar, faixas 5/9
+        // para quartas/oitavas. Mata-mata/grupos resolvidos por colocacoesFinais.
+        let posicao: number | null = null;
+        let totalTimes = 0;
+        try {
+          const colocacoes = await colocacoesFinais(c.id);
+          totalTimes = colocacoes.totalTimes;
+          posicao = colocacoes.posicoes.get(id) ?? null;
+        } catch {
+          posicao = null;
+        }
+        if (totalTimes === 0) {
+          totalTimes = await prisma.campeonatoTime.count({ where: { campeonatoId: c.id } });
+        }
+
+        if (c.status === "FINALIZADO" && posicao === 2) vices++;
+
+        campeonatos.push({
+          id: c.id, nome: c.nome, tipo: c.tipo, status: c.status,
+          posicao, totalTimes, campeao,
+          jogos: cs.jogos, vitorias: cs.vitorias, empates: cs.empates, derrotas: cs.derrotas,
+          golsPro: cs.golsPro, golsContra: cs.golsContra,
+        });
+      }
+
+      // 4. Recordes: hidrata adversário (nome/foto) e nome do campeonato das goleadas.
+      const adversariosIds = [s.maiorGoleadaAFavor?.adversarioId, s.maiorGoleadaSofrida?.adversarioId]
+        .filter(Boolean) as string[];
+      const adversariosMap = new Map<string, { nome: string; foto: string | null }>();
+      if (adversariosIds.length > 0) {
+        const adv = await prisma.time.findMany({
+          where: { id: { in: adversariosIds } },
+          select: { id: true, nome: true, foto: true },
+        });
+        for (const a of adv) adversariosMap.set(a.id, { nome: a.nome, foto: a.foto });
+      }
+
+      const montarRecorde = (g: typeof s.maiorGoleadaAFavor) => {
+        if (!g) return null;
+        const adv = adversariosMap.get(g.adversarioId);
+        const campId = partidaParaCampeonato.get(g.partidaId);
+        return {
+          golsPro: g.golsPro,
+          golsContra: g.golsContra,
+          adversarioNome: adv?.nome ?? "Desconhecido",
+          adversarioFoto: adv?.foto ?? null,
+          campeonatoNome: campId ? (campNomeMap.get(campId) ?? "") : "",
+        };
+      };
+
+      // 5. Descrição por IA (cacheada; fallback nulo se sem chave/erro).
+      const descricao = await obterDescricaoIA(time, {
+        nome: time.nome,
+        jogos: s.jogos, vitorias: s.vitorias, empates: s.empates, derrotas: s.derrotas,
+        golsPro: s.golsPro, golsContra: s.golsContra,
+        titulos: s.titulos, vices,
+        maiorSeqVitorias: s.maiorSequenciaVitorias,
+        maiorSeqInvicto, jogosSemSofrer,
+      });
+
+      res.json({
+        sucesso: true,
+        dados: {
+          time: { id: time.id, nome: time.nome, foto: time.foto },
+          stats: {
+            jogos: s.jogos, vitorias: s.vitorias, empates: s.empates, derrotas: s.derrotas,
+            golsPro: s.golsPro, golsContra: s.golsContra, saldoGols: s.saldoGols,
+            pontos: s.pontos, aproveitamento: s.aproveitamento,
+            campeonatos: s.campeonatos,
+            titulos: s.titulos, vices,
+          },
+          campeonatos,
+          recordes: {
+            maiorGoleada: montarRecorde(s.maiorGoleadaAFavor),
+            piorDerrota:  montarRecorde(s.maiorGoleadaSofrida),
+            maiorSeqVitorias: s.maiorSequenciaVitorias,
+            maiorSeqInvicto,
+            jogosSemSofrer,
+          },
+          descricao,
         },
       });
     } catch (err) {
