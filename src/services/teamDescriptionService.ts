@@ -56,6 +56,9 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODEL = "llama-3.3-70b-versatile"; // alternativa leve: "llama-3.1-8b-instant"
 const GROQ_TIMEOUT_MS = 6_000;
 const MAX_CHARS = 240;
+// Versão do prompt: entra no hash para invalidar o cache quando o estilo muda.
+// Bump aqui força todos os times a regenerarem a descrição uma vez.
+const PROMPT_VERSION = "v2-zoeira";
 // Janela de espera antes de retentar uma geração que falhou para o mesmo estado.
 const COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6h
 
@@ -65,7 +68,9 @@ const COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6h
 // ══════════════════════════════════════════════════════════════
 export function hashEstado(estado: DescricaoEstado): string {
   // Reconstrói o objeto numa ordem de chaves fixa para um JSON canônico.
+  // PROMPT_VERSION entra primeiro: mudar o estilo do prompt invalida o cache.
   const canonico = JSON.stringify([
+    PROMPT_VERSION,
     estado.nome,
     estado.jogos,
     estado.vitorias,
@@ -187,11 +192,21 @@ async function registrarFalha(timeId: string, hash: string): Promise<void> {
 // ══════════════════════════════════════════════════════════════
 async function gerarViaGroq(estado: DescricaoEstado, apiKey: string): Promise<string | null> {
   const system =
-    "Você é um narrador esportivo brasileiro bem-humorado. Escreva uma descrição " +
-    "curta e engraçada (1 a 2 frases, no máximo 240 caracteres, em pt-BR, sem emojis, " +
-    "sem aspas) para o time, no clima de zoeira de futebol entre amigos — leve, " +
-    "sem ofensa pesada. Baseie-se SOMENTE nestes números de carreira e cite os mais " +
-    "marcantes.";
+    "Você é o zoeiro oficial do grupo de futebol no WhatsApp e escreve com humor de Twitter/X " +
+    "esportivo brasileiro: criativo, ágil e engraçado, com gíria atual e referência de meme quando " +
+    "encaixa. Descrição CURTA e ENGRAÇADA do time, baseada SOMENTE nos números.\n\n" +
+    "Regras: 1–2 frases, máx 240 caracteres, pt-BR, sem emojis/aspas/hashtags. Cite os números " +
+    "marcantes (títulos, vices, sequências, goleadas, aproveitamento, jogos sem sofrer). No MÁXIMO " +
+    "uma gíria/meme por texto, só se encaixar natural. Time bom: exaltação zombeteira. Time ruim: " +
+    "zoeira leve, sem ofensa pesada/preconceito. Responda só com a descrição.\n\n" +
+    "Gírias/memes possíveis (sem forçar): farmar aura, ganhar/perder aura, aura negativa, 67 (algo " +
+    "absurdo/insano), GOAT, joga muito, monstro, amarelão, freguês, pipoca em jogo grande, caiu de " +
+    "produção, zebra, tankar, é nóis, chocante.\n\n" +
+    "Exemplos de TOM (não copiar):\n" +
+    "- \"3 títulos e 8 vitórias seguidas: esse time não joga, farma aura. Adversário já entra perdendo no psicológico.\"\n" +
+    "- \"12 jogos, 2 vitórias e tomando de todo mundo: a aura tá no negativo, mas a resenha agradece.\"\n" +
+    "- \"7 jogos sem sofrer gol, a zaga é nível 67. Ataque tímido, mas quem precisa marcar se ninguém te vence?\"\n" +
+    "- \"Vice de novo? Coleciona final como quem coleciona figurinha que falta a última. Amarelão clássico.\"";
 
   const dados = JSON.stringify({
     nome: estado.nome,
@@ -224,7 +239,7 @@ async function gerarViaGroq(estado: DescricaoEstado, apiKey: string): Promise<st
           { role: "system", content: system },
           { role: "user", content: "Dados do time: " + dados },
         ],
-        temperature: 0.9,
+        temperature: 1.05,
         max_tokens: 120,
       }),
       signal: controller.signal,
