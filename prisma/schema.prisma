@@ -214,6 +214,23 @@ model ClassificacaoSnapshot {
   @@map("classificacao_snapshots")
 }
 
+// Cache da descrição "engraçada" de um confronto (head-to-head) entre dois times,
+// gerada por IA (Groq) e cacheada POR PAR. A chave é o par ordenado por id
+// (timeMenorId < timeMaiorId) → mesmo texto independente da perspectiva consultada.
+// `hash` guarda o estado simétrico do retrospecto; enquanto bater, servimos o cache.
+model ConfrontoDescricao {
+  id           String   @id @default(uuid())
+  timeMenorId  String
+  timeMaiorId  String
+  texto        String?
+  fonte        String?
+  hash         String?
+  atualizadoEm DateTime @default(now())
+
+  @@unique([timeMenorId, timeMaiorId])
+  @@map("confronto_descricoes")
+}
+
 enum TipoCampeonato {
   PONTOS_CORRIDOS
   MATA_MATA

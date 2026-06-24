@@ -198,6 +198,57 @@ Response `dados`:
 
 ---
 
+### `GET /api/times/:id/confrontos`  *(novo)*
+
+Retrospecto do time contra **cada adversário** (head-to-head), considerando apenas partidas
+`CONCLUIDA` dos campeonatos do usuário. Isolamento tenant: 404 se o time não for do usuário.
+
+Ordenado por nº de jogos desc (clássicos no topo). Resultado por `vencedorId` quando existir
+(mata-mata/pênaltis), senão pelo placar. Envelope `{ sucesso, total, dados }`.
+
+Cada item (`ConfrontoResumo`, perspectiva do `:id`):
+```json
+{
+  "adversario": { "id": "...", "nome": "Galo", "foto": null },
+  "jogos": 6, "vitorias": 4, "empates": 1, "derrotas": 1,
+  "golsPro": 14, "golsContra": 7
+}
+```
+
+### `GET /api/times/:id/confronto/:adversarioId`  *(novo)*
+
+Detalhe do confronto direto entre os dois times (só jogos onde os dois lados são exatamente
+`:id` e `:adversarioId`). 404 se qualquer um dos dois não for do usuário.
+
+Response `dados` (`ConfrontoDetalhe`):
+```json
+{
+  "timeA": { "id": "<:id>", "nome": "...", "foto": null },
+  "timeB": { "id": "<:adversarioId>", "nome": "...", "foto": null },
+  "jogos": 6, "vitoriasA": 4, "vitoriasB": 1, "empates": 1,
+  "golsA": 14, "golsB": 7,
+  "maiorGoleadaA": { "golsPro": 5, "golsContra": 0, "campeonatoNome": "..." },
+  "maiorGoleadaB": null,
+  "partidas": [
+    { "partidaId": "...", "campeonatoNome": "...", "data": "2026-06-01T20:00:00.000Z",
+      "timeCasaId": "...", "timeForaId": "...", "golsCasa": 3, "golsFora": 1,
+      "faseMataMata": null, "rodada": 5, "vencedorId": null,
+      "tipoDesempate": null, "penaltisCasa": null, "penaltisFora": null }
+  ],
+  "descricao": { "texto": "...", "fonte": "ia", "atualizadoEm": "2026-06-24T12:00:00.000Z" }
+}
+```
+
+- `partidas[]` ordenado do mais recente ao mais antigo (sem data ao fim).
+- `maiorGoleadaA`/`maiorGoleadaB` = maior diferença de gols a favor de cada lado (`null` se não houver).
+- **`descricao`** é gerada pela **Groq** e **cacheada POR PAR** (tabela `confronto_descricoes`,
+  chave = par ordenado por id). O texto é simétrico (cita os dois nomes) — mesma descrição nas duas
+  perspectivas. Mesmo motor/regra da descrição de time: `GROQ_API_KEY`, hash do retrospecto
+  invalidando o cache, cooldown de 6h em falha, e **fallback `texto: null`** (app usa template) sem
+  a chave ou em erro.
+
+---
+
 ### `PATCH /api/campeonatos/:id`  *(novo)*
 
 Body: `{ "nome"?: string, "temporada"?: string | null }`. Exige role `OWNER` ou `ADMIN`.

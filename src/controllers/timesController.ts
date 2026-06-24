@@ -14,6 +14,7 @@
   import { calcularStatsTimes } from "../services/teamStatsService.js";
   import { colocacoesFinais } from "../services/classificacaoService.js";
   import { obterDescricaoIA } from "../services/teamDescriptionService.js";
+  import { obterDescricaoConfronto } from "../services/confrontoDescriptionService.js";
   import { eventBus } from "../services/eventBus.js";
   
   // ── POST /times ───────────────────────────────────────────────────────────
@@ -451,6 +452,234 @@
             maiorSeqInvicto,
             jogosSemSofrer,
           },
+          descricao,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ── GET /times/:id/confrontos ─────────────────────────────────
+  // Retrospecto do time contra cada adversário (head-to-head), escopado às
+  // partidas CONCLUIDA dos campeonatos do usuário. Ordenado por nº de jogos desc.
+  export async function buscarConfrontos(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const userId = req.user!.id;
+      const { id } = req.params;
+      if (!id || Array.isArray(id)) {
+        res.status(400).json({ sucesso: false, erro: "ID inválido" });
+        return;
+      }
+
+      const time = await prisma.time.findUnique({ where: { id } });
+      if (!time || time.userId !== userId) {
+        res.status(404).json({ sucesso: false, erro: "Time não encontrado" });
+        return;
+      }
+
+      const partidas = await prisma.partida.findMany({
+        where: {
+          status: "CONCLUIDA",
+          campeonato: { userId },
+          OR: [{ timeCasaId: id }, { timeForaId: id }],
+        },
+        select: {
+          timeCasaId: true, timeForaId: true,
+          golsCasa: true, golsFora: true, vencedorId: true,
+        },
+      });
+
+      interface Acc {
+        jogos: number; vitorias: number; empates: number; derrotas: number;
+        golsPro: number; golsContra: number;
+      }
+      const porAdversario = new Map<string, Acc>();
+      for (const p of partidas) {
+        const ehCasa = p.timeCasaId === id;
+        const adversarioId = ehCasa ? p.timeForaId : p.timeCasaId;
+        const meus  = ehCasa ? (p.golsCasa ?? 0) : (p.golsFora ?? 0);
+        const deles = ehCasa ? (p.golsFora ?? 0) : (p.golsCasa ?? 0);
+
+        let a = porAdversario.get(adversarioId);
+        if (!a) {
+          a = { jogos: 0, vitorias: 0, empates: 0, derrotas: 0, golsPro: 0, golsContra: 0 };
+          porAdversario.set(adversarioId, a);
+        }
+        a.jogos++;
+        a.golsPro    += meus;
+        a.golsContra += deles;
+
+        if (p.vencedorId) {
+          if (p.vencedorId === id) a.vitorias++;
+          else                     a.derrotas++;
+        } else if (meus > deles)   a.vitorias++;
+        else if (meus === deles)   a.empates++;
+        else                       a.derrotas++;
+      }
+
+      // Hidrata nome/foto dos adversários.
+      const adversariosMap = new Map<string, { id: string; nome: string; foto: string | null }>();
+      if (porAdversario.size > 0) {
+        const advs = await prisma.time.findMany({
+          where: { id: { in: [...porAdversario.keys()] } },
+          select: { id: true, nome: true, foto: true },
+        });
+        for (const adv of advs) adversariosMap.set(adv.id, adv);
+      }
+
+      const dados = [...porAdversario.entries()]
+        .map(([advId, a]) => {
+          const adv = adversariosMap.get(advId);
+          return {
+            adversario: { id: advId, nome: adv?.nome ?? "Desconhecido", foto: adv?.foto ?? null },
+            jogos: a.jogos, vitorias: a.vitorias, empates: a.empates, derrotas: a.derrotas,
+            golsPro: a.golsPro, golsContra: a.golsContra,
+          };
+        })
+        // Clássicos (mais jogos) no topo; desempate por nome para determinismo.
+        .sort((x, y) => (y.jogos - x.jogos) || x.adversario.nome.localeCompare(y.adversario.nome));
+
+      res.json({ sucesso: true, total: dados.length, dados });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ── GET /times/:id/confronto/:adversarioId ────────────────────
+  // Detalhe do confronto direto entre :id e :adversarioId (só jogos onde os dois
+  // lados são exatamente esses dois times), com lista de partidas e descrição IA.
+  export async function buscarConfrontoDetalhe(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const userId = req.user!.id;
+      const { id, adversarioId } = req.params;
+      if (!id || Array.isArray(id) || !adversarioId || Array.isArray(adversarioId)) {
+        res.status(400).json({ sucesso: false, erro: "ID inválido" });
+        return;
+      }
+
+      // Ambos os times precisam existir e pertencer ao usuário (isolamento tenant).
+      const [time, adversario] = await Promise.all([
+        prisma.time.findUnique({ where: { id } }),
+        prisma.time.findUnique({ where: { id: adversarioId } }),
+      ]);
+      if (!time || time.userId !== userId) {
+        res.status(404).json({ sucesso: false, erro: "Time não encontrado" });
+        return;
+      }
+      if (!adversario || adversario.userId !== userId) {
+        res.status(404).json({ sucesso: false, erro: "Adversário não encontrado" });
+        return;
+      }
+
+      const partidas = await prisma.partida.findMany({
+        where: {
+          status: "CONCLUIDA",
+          campeonato: { userId },
+          OR: [
+            { timeCasaId: id, timeForaId: adversarioId },
+            { timeCasaId: adversarioId, timeForaId: id },
+          ],
+        },
+        select: {
+          id: true,
+          dataRealizacao: true,
+          timeCasaId: true, timeForaId: true,
+          golsCasa: true, golsFora: true,
+          faseMataMata: true, rodada: true,
+          vencedorId: true, tipoDesempate: true,
+          penaltisCasa: true, penaltisFora: true,
+          campeonato: { select: { nome: true } },
+        },
+      });
+
+      // Agrega da perspectiva de A (=:id) vs B (=adversário).
+      let vitoriasA = 0, vitoriasB = 0, empates = 0, golsA = 0, golsB = 0;
+      let maiorGoleadaA: { golsPro: number; golsContra: number; campeonatoNome: string } | null = null;
+      let maiorGoleadaB: { golsPro: number; golsContra: number; campeonatoNome: string } | null = null;
+
+      for (const p of partidas) {
+        const ehCasaA = p.timeCasaId === id;
+        const golsAp = ehCasaA ? (p.golsCasa ?? 0) : (p.golsFora ?? 0);
+        const golsBp = ehCasaA ? (p.golsFora ?? 0) : (p.golsCasa ?? 0);
+        golsA += golsAp;
+        golsB += golsBp;
+
+        if (p.vencedorId) {
+          if (p.vencedorId === id) vitoriasA++;
+          else                     vitoriasB++;
+        } else if (golsAp > golsBp) vitoriasA++;
+        else if (golsAp === golsBp) empates++;
+        else                        vitoriasB++;
+
+        const campeonatoNome = p.campeonato.nome;
+        const diffA = golsAp - golsBp;
+        if (diffA > 0 && (!maiorGoleadaA || diffA > (maiorGoleadaA.golsPro - maiorGoleadaA.golsContra))) {
+          maiorGoleadaA = { golsPro: golsAp, golsContra: golsBp, campeonatoNome };
+        }
+        const diffB = golsBp - golsAp;
+        if (diffB > 0 && (!maiorGoleadaB || diffB > (maiorGoleadaB.golsPro - maiorGoleadaB.golsContra))) {
+          maiorGoleadaB = { golsPro: golsBp, golsContra: golsAp, campeonatoNome };
+        }
+      }
+
+      // Lista de partidas: recente → antigo (sem data ao fim), desempate por id.
+      const partidasOut = [...partidas]
+        .sort((x, y) => {
+          const dx = x.dataRealizacao ? x.dataRealizacao.getTime() : -Infinity;
+          const dy = y.dataRealizacao ? y.dataRealizacao.getTime() : -Infinity;
+          return (dy - dx) || y.id.localeCompare(x.id);
+        })
+        .map((p) => ({
+          partidaId: p.id,
+          campeonatoNome: p.campeonato.nome,
+          data: p.dataRealizacao ? p.dataRealizacao.toISOString() : null,
+          timeCasaId: p.timeCasaId,
+          timeForaId: p.timeForaId,
+          golsCasa: p.golsCasa,
+          golsFora: p.golsFora,
+          faseMataMata: p.faseMataMata,
+          rodada: p.rodada,
+          vencedorId: p.vencedorId,
+          tipoDesempate: p.tipoDesempate,
+          penaltisCasa: p.penaltisCasa,
+          penaltisFora: p.penaltisFora,
+        }));
+
+      const jogos = partidas.length;
+
+      // Descrição IA cacheada por par (texto simétrico, cita os dois nomes).
+      const descricao = await obterDescricaoConfronto({
+        jogos,
+        empates,
+        ladoA: {
+          id, nome: time.nome, vitorias: vitoriasA, gols: golsA,
+          maiorGoleada: maiorGoleadaA ? { golsPro: maiorGoleadaA.golsPro, golsContra: maiorGoleadaA.golsContra } : null,
+        },
+        ladoB: {
+          id: adversarioId, nome: adversario.nome, vitorias: vitoriasB, gols: golsB,
+          maiorGoleada: maiorGoleadaB ? { golsPro: maiorGoleadaB.golsPro, golsContra: maiorGoleadaB.golsContra } : null,
+        },
+      });
+
+      res.json({
+        sucesso: true,
+        dados: {
+          timeA: { id: time.id, nome: time.nome, foto: time.foto },
+          timeB: { id: adversario.id, nome: adversario.nome, foto: adversario.foto },
+          jogos,
+          vitoriasA, vitoriasB, empates,
+          golsA, golsB,
+          maiorGoleadaA, maiorGoleadaB,
+          partidas: partidasOut,
           descricao,
         },
       });

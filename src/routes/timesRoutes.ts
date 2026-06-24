@@ -5,6 +5,7 @@ import { requireAuth } from "../middlewares/requireAuth.js";
 import { criarTimeSchema, atualizarTimeSchema } from "../types/schemas.js";
 import {
   criarTime, listarTimes, buscarTime, atualizarTime, deletarTime, buscarStatsTime, buscarHistoricoTime,
+  buscarConfrontos, buscarConfrontoDetalhe,
 } from "../controllers/timesController.js";
 
 const router = Router();
@@ -16,6 +17,8 @@ router.get("/",             listarTimes);
 router.get("/:id",          buscarTime);
 router.get("/:id/stats",    buscarStatsTime);
 router.get("/:id/historico", buscarHistoricoTime);
+router.get("/:id/confrontos", buscarConfrontos);
+router.get("/:id/confronto/:adversarioId", buscarConfrontoDetalhe);
 router.post("/",            validate(criarTimeSchema), criarTime);
 router.patch("/:id",        validate(atualizarTimeSchema), atualizarTime);
 router.delete("/:id",       deletarTime);
