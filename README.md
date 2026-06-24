@@ -188,11 +188,13 @@ Response `dados`:
   - `vices` (em `stats`) conta campeonatos FINALIZADO com `posicao === 2` — agora captura o
     vice-campeão de mata-mata e misto também (perdedor da final).
 - `recordes.maiorSeqInvicto` = maior sequência sem derrota; `jogosSemSofrer` = total de clean sheets.
-- **`descricao`** é gerada pela **Gemini Flash** (free tier) e **cacheada no banco** (colunas
-  `descricaoIA*` em `Time`). Um hash dos números de carreira decide quando regenerar: enquanto o
-  hash bate, servimos o texto cacheado sem chamar a IA. Requer `GEMINI_API_KEY` no ambiente
-  (Render/`.env`) — **sem a chave, ou em qualquer falha/timeout, `descricao.texto = null`** e o
-  endpoint continua funcionando (o app usa um template local).
+- **`descricao`** é gerada pela **Groq** (`llama-3.3-70b-versatile`, free tier) e **cacheada no
+  banco** (colunas `descricaoIA*` em `Time`). Um hash dos números de carreira decide quando
+  regenerar: enquanto o hash bate, servimos o texto cacheado sem chamar a IA. Requer `GROQ_API_KEY`
+  no ambiente (Render/`.env`) — **sem a chave, ou em qualquer falha/timeout, `descricao.texto = null`**
+  e o endpoint continua funcionando (o app usa um template local). Em caso de falha, o hash +
+  timestamp são gravados (texto null) e há um **cooldown de 6h** antes de retentar o mesmo estado,
+  evitando tempestade de retries.
 
 ---
 

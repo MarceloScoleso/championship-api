@@ -1,13 +1,17 @@
 // src/services/teamDescriptionService.ts
-// Descrição "engraçada" da carreira de um time, gerada por IA (Gemini Flash,
-// free tier) e CACHEADA no banco.
+// Descrição "engraçada" da carreira de um time, gerada por IA (Groq —
+// llama-3.3-70b-versatile, free tier) e CACHEADA no banco.
 //
 // Estratégia de cache:
 //   - Calculamos um hash determinístico do estado relevante (números de carreira).
 //   - Se o hash bate com `time.descricaoIAHash` e já existe `descricaoIA`,
 //     servimos o texto cacheado SEM chamar a IA.
-//   - Se mudou (ou nunca foi gerado) e há GEMINI_API_KEY, chamamos a Gemini via
-//     REST. Em sucesso, persistimos texto + fonte + hash + timestamp.
+//   - Se mudou (ou nunca foi gerado) e há GROQ_API_KEY, chamamos a Groq via REST
+//     (formato OpenAI chat/completions). Em sucesso, persistimos texto + fonte +
+//     hash + timestamp.
+//   - Cooldown de falha: ao falhar, gravamos o hash + timestamp (texto null). Se o
+//     mesmo hash falhou há menos de 6h, NÃO retentamos — evita tempestade de retries.
+//     Só retenta após 6h ou quando o histórico mudar (hash novo).
 //
 // Tolerante a falha: qualquer erro (sem chave, timeout, HTTP != 200, parse)
 // NÃO quebra o endpoint — retornamos `texto: null` e o app cai no template local.
@@ -48,10 +52,12 @@ interface TimeCacheFields {
   descricaoIAEm: Date | null;
 }
 
-const GEMINI_URL =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent";
-const GEMINI_TIMEOUT_MS = 6_000;
+const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODEL = "llama-3.3-70b-versatile"; // alternativa leve: "llama-3.1-8b-instant"
+const GROQ_TIMEOUT_MS = 6_000;
 const MAX_CHARS = 240;
+// Janela de espera antes de retentar uma geração que falhou para o mesmo estado.
+const COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6h
 
 // ══════════════════════════════════════════════════════════════
 // HASH DETERMINÍSTICO
@@ -99,16 +105,30 @@ export async function obterDescricaoIA(
     return { texto: null, fonte: null, atualizadoEm: null };
   }
 
-  // 3. Sem chave configurada → app usa template local.
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  // 3. Cooldown de falha: mesmo hash, sem texto e falhou há menos de 6h → não retenta.
+  if (
+    time.descricaoIAHash === hash &&
+    !time.descricaoIA &&
+    time.descricaoIAEm &&
+    Date.now() - time.descricaoIAEm.getTime() < COOLDOWN_MS
+  ) {
+    return { texto: null, fonte: null, atualizadoEm: null };
+  }
+
+  // 4. Sem chave configurada → app usa template local.
+  const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
     return { texto: null, fonte: null, atualizadoEm: null };
   }
 
-  // 4. Gera via Gemini (tolerante a falha).
+  // 5. Gera via Groq (tolerante a falha).
   try {
-    const texto = await gerarViaGemini(estado, apiKey);
-    if (!texto) return { texto: null, fonte: null, atualizadoEm: null };
+    const texto = await gerarViaGroq(estado, apiKey);
+    if (!texto) {
+      // Resposta vazia conta como falha: marca o cooldown para não martelar a IA.
+      await registrarFalha(time.id, hash);
+      return { texto: null, fonte: null, atualizadoEm: null };
+    }
 
     const agora = new Date();
     // Persiste o cache. Best-effort: se a escrita falhar, ainda devolvemos o texto.
@@ -135,57 +155,89 @@ export async function obterDescricaoIA(
       timeId: time.id,
       motivo: err instanceof Error ? err.message : String(err),
     });
+    // Marca o cooldown (hash + timestamp, texto null) para não retentar em tempestade.
+    await registrarFalha(time.id, hash);
     return { texto: null, fonte: null, atualizadoEm: null };
   }
 }
 
+// Registra uma falha de geração: grava o hash do estado e o timestamp (texto null),
+// ativando o cooldown de 6h. Best-effort — não propaga erro de escrita.
+async function registrarFalha(timeId: string, hash: string): Promise<void> {
+  try {
+    await prisma.time.update({
+      where: { id: timeId },
+      data: {
+        descricaoIA: null,
+        descricaoIAFonte: null,
+        descricaoIAHash: hash,
+        descricaoIAEm: new Date(),
+      },
+    });
+  } catch (err) {
+    logger.warn("Falha ao registrar cooldown da descrição IA", {
+      timeId,
+      motivo: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 // ══════════════════════════════════════════════════════════════
-// CHAMADA À GEMINI (REST + fetch + timeout curto)
+// CHAMADA À GROQ (REST chat/completions estilo OpenAI + fetch + timeout curto)
 // ══════════════════════════════════════════════════════════════
-async function gerarViaGemini(estado: DescricaoEstado, apiKey: string): Promise<string | null> {
-  const prompt =
+async function gerarViaGroq(estado: DescricaoEstado, apiKey: string): Promise<string | null> {
+  const system =
     "Você é um narrador esportivo brasileiro bem-humorado. Escreva uma descrição " +
     "curta e engraçada (1 a 2 frases, no máximo 240 caracteres, em pt-BR, sem emojis, " +
-    "sem aspas) para o time abaixo, no clima de zoeira de futebol entre amigos — leve, " +
+    "sem aspas) para o time, no clima de zoeira de futebol entre amigos — leve, " +
     "sem ofensa pesada. Baseie-se SOMENTE nestes números de carreira e cite os mais " +
-    "marcantes. Dados: " +
-    JSON.stringify({
-      nome: estado.nome,
-      jogos: estado.jogos,
-      vitorias: estado.vitorias,
-      empates: estado.empates,
-      derrotas: estado.derrotas,
-      golsPro: estado.golsPro,
-      golsContra: estado.golsContra,
-      titulos: estado.titulos,
-      vices: estado.vices,
-      maiorSequenciaVitorias: estado.maiorSeqVitorias,
-      maiorSequenciaInvicto: estado.maiorSeqInvicto,
-      jogosSemSofrerGol: estado.jogosSemSofrer,
-    });
+    "marcantes.";
+
+  const dados = JSON.stringify({
+    nome: estado.nome,
+    jogos: estado.jogos,
+    vitorias: estado.vitorias,
+    empates: estado.empates,
+    derrotas: estado.derrotas,
+    golsPro: estado.golsPro,
+    golsContra: estado.golsContra,
+    titulos: estado.titulos,
+    vices: estado.vices,
+    maiorSequenciaVitorias: estado.maiorSeqVitorias,
+    maiorSequenciaInvicto: estado.maiorSeqInvicto,
+    jogosSemSofrerGol: estado.jogosSemSofrer,
+  });
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), GROQ_TIMEOUT_MS);
 
   try {
-    const resp = await fetch(`${GEMINI_URL}?key=${encodeURIComponent(apiKey)}`, {
+    const resp = await fetch(GROQ_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.9, maxOutputTokens: 120 },
+        model: GROQ_MODEL,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: "Dados do time: " + dados },
+        ],
+        temperature: 0.9,
+        max_tokens: 120,
       }),
       signal: controller.signal,
     });
 
     if (!resp.ok) {
-      throw new Error(`Gemini respondeu HTTP ${resp.status}`);
+      throw new Error(`Groq respondeu HTTP ${resp.status}`);
     }
 
     const json = (await resp.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      choices?: Array<{ message?: { content?: string } }>;
     };
-    const bruto = json.candidates?.[0]?.content?.parts?.[0]?.text;
+    const bruto = json.choices?.[0]?.message?.content;
     return sanitizar(bruto);
   } finally {
     clearTimeout(timer);

@@ -80,9 +80,9 @@ model Time {
   foto         String?
   criadoEm     DateTime         @default(now())
   atualizadoEm DateTime         @updatedAt
-  // Descrição "engraçada" da carreira do time, gerada por IA (Gemini Flash) e
-  // cacheada. O hash detecta quando os números mudaram e a descrição deve ser
-  // regenerada; enquanto o hash bater, servimos o texto cacheado sem chamar a IA.
+  // Descrição "engraçada" da carreira do time, gerada por IA (Groq) e cacheada.
+  // O hash detecta quando os números mudaram e a descrição deve ser regenerada;
+  // enquanto o hash bater, servimos o texto cacheado sem chamar a IA.
   descricaoIA      String?
   descricaoIAFonte String?
   descricaoIAHash  String?
